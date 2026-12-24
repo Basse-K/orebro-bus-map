@@ -1,0 +1,1552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Örebro Live Bus Map</title>
+  <meta name="description" content="Live map of the buses in Örebro län: positions, delays, next stops and departures." />
+  <meta name="theme-color" content="#1f6feb" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f6feb'/%3E%3Crect x='6' y='7' width='20' height='15' rx='3' fill='%23fff'/%3E%3Crect x='9' y='10' width='14' height='5' rx='1' fill='%231f6feb'/%3E%3Ccircle cx='11' cy='25' r='2.2' fill='%23fff'/%3E%3Ccircle cx='21' cy='25' r='2.2' fill='%23fff'/%3E%3C/svg%3E" />
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <style>
+    body { margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    #map { width: 100vw; height: 100vh; }
+    #last-updated { margin-top: 4px; color: #666; font-size: 12px; }
+    .status-box {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      z-index: 1000;
+      background: white;
+      padding: 12px 16px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+      font-size: 14px;
+      max-width: 280px;
+    }
+    .status-box h3 { margin: 0 0 6px 0; font-size: 16px; color: #333; }
+    .map-controls { position: absolute; top: 12px; left: 58px; z-index: 1000; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; max-width: calc(100vw - 80px); }
+    .map-controls input, .map-controls select, .map-controls button, .map-controls label { border: 0; border-radius: 6px; padding: 8px 10px; background: white; color: #222; box-shadow: 0 2px 8px rgba(0,0,0,0.2); font: inherit; }
+    .map-controls label { font-size: 13px; }
+    @media (max-width: 600px) { .status-box { top: auto; bottom: 12px; right: 12px; left: 12px; max-width: none; } .map-controls { left: 10px; top: 10px; right: 10px; max-width: none; } .map-controls input { flex: 1 1 130px; min-width: 0; } }
+    .bus-badge {
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 2.5px solid #ffffff;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.4);
+      cursor: pointer;
+      white-space: nowrap;
+      text-align: center;
+      line-height: 1.25;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.45);
+    }
+    .bus-direction {
+      display: inline-block;
+      width: 0;
+      height: 0;
+      margin-right: 3px;
+      border-right: 4px solid transparent;
+      border-bottom: 8px solid #ffffff;
+      border-left: 4px solid transparent;
+      vertical-align: middle;
+      filter: drop-shadow(0 1px 1px rgba(0,0,0,0.7));
+    }
+    .bus-badge.stale { border-style: dashed; opacity: 0.75; }
+    .popup-title { font-size: 15px; font-weight: 700; color: #222; margin-bottom: 4px; }
+    .popup-row { font-size: 13px; margin: 2px 0; color: #333; }
+    .bus-details {
+      position: fixed; top: 12px; left: 12px; right: auto; bottom: auto; z-index: 1000;
+      box-sizing: border-box; width: min(320px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto;
+      padding: 14px 16px; border-radius: 8px; background: rgba(255,255,255,0.96);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.2); display: none;
+    }
+    .bus-details.visible { display: block; }
+    .bus-details h3 { margin: 0 0 8px; font-size: 17px; }
+    .bus-details-row { display: flex; justify-content: space-between; gap: 12px; margin: 5px 0; font-size: 13px; }
+    .bus-details-row b { color: #555; }
+    .bus-details-row.stale span { color: #b45309; font-weight: 600; }
+    .bus-details-stops { margin: 8px 0; padding-top: 7px; border-top: 1px solid #e5e7eb; }
+    .bus-details-stops h4 { margin: 0 0 4px; font-size: 13px; }
+    .bus-details-stops ol { margin: 0; padding: 0; list-style: none; }
+    .bus-details-stops li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid #eef0f2; font-size: 12px; }
+    .bus-details-stop-name { min-width: 0; overflow-wrap: anywhere; }
+    .bus-details-stop-meta { flex: 0 0 auto; text-align: right; white-space: nowrap; }
+    .bus-details-stops small { display: block; color: #666; font-size: 11px; }
+    .bus-details-stops li.cancelled { opacity: 0.6; text-decoration: line-through; }
+    .bus-details-close { float: right; border: 0; background: transparent; font-size: 20px; cursor: pointer; }
+    .bus-details-follow { width: 100%; margin-top: 8px; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; color: #222; font: inherit; font-weight: 600; cursor: pointer; }
+    .bus-details-follow:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+    body.dark-ui .status-box,
+    body.dark-ui .map-controls input,
+    body.dark-ui .map-controls select,
+    body.dark-ui .map-controls button,
+    body.dark-ui .map-controls label,
+    body.dark-ui .bus-details { background: #1f2937; color: #f9fafb; }
+    body.dark-ui .status-box h3,
+    body.dark-ui .popup-title { color: #f9fafb; }
+    body.dark-ui #last-updated,
+    body.dark-ui .bus-details-row b { color: #cbd5e1; }
+    body.dark-ui .bus-details-stops { border-color: #4b5563; }
+    body.dark-ui .bus-details-stops li { border-color: #374151; }
+    body.dark-ui .bus-details-stops small { color: #cbd5e1; }
+    body.dark-ui .bus-details-row.stale span { color: #fbbf24; }
+    body.dark-ui .map-controls input::placeholder { color: #9ca3af; }
+    body.dark-ui .maplibregl-popup-content { background: #1f2937; color: #f9fafb; }
+    body.dark-ui .maplibregl-popup-tip { border-top-color: #1f2937; border-bottom-color: #1f2937; }
+    body.dark-ui .popup-row { color: #e5e7eb; }
+    body.dark-ui .bus-details-close { color: #f9fafb; }
+    body.dark-ui .bus-details-follow { border-color: #4b5563; background: #374151; color: #f9fafb; }
+    @media (min-width: 601px) {
+      .bus-details { width: 300px; padding: 12px 14px; }
+      .bus-details h3 { margin-bottom: 6px; font-size: 16px; }
+      .bus-details-row { gap: 10px; margin: 4px 0; font-size: 12px; }
+      .bus-details-follow { margin-top: 6px; padding: 7px 9px; }
+    }
+    @media (max-width: 600px) { .bus-details { width: min(320px, calc(100vw - 20px)); max-height: calc(100dvh - 24px); } }
+    .stop-search-wrap { position: relative; display: flex; }
+    .stop-search-wrap input { flex: 1 1 auto; }
+    .stop-results { position: absolute; top: 100%; left: 0; margin: 4px 0 0; padding: 4px 0; list-style: none; width: 300px; max-width: calc(100vw - 20px); max-height: 320px; overflow: auto; background: #fff; color: #222; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.25); z-index: 1100; font-size: 13px; }
+    .stop-results[hidden] { display: none; }
+    .stop-results li { padding: 7px 12px; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; }
+    .stop-results li.active, .stop-results li:hover { background: #e8eef6; }
+    .stop-results li.empty { cursor: default; color: #777; }
+    .stop-results small { color: #777; white-space: nowrap; }
+    .nearby { position: absolute; right: 12px; top: 112px; z-index: 1000; width: 270px; padding: 12px 14px; border-radius: 8px; background: rgba(255,255,255,0.96); box-shadow: 0 2px 8px rgba(0,0,0,0.2); font-size: 13px; }
+    .nearby[hidden] { display: none; }
+    .nearby h3 { margin: 0 0 6px; font-size: 15px; }
+    .nearby button.stop-item { display: flex; justify-content: space-between; gap: 10px; width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; padding: 6px 4px; border-radius: 4px; cursor: pointer; }
+    .nearby button.stop-item:hover { background: #e8eef6; }
+    .nearby .saved-stop-row { display: flex; align-items: center; gap: 4px; }
+    .nearby .saved-stop-open { min-width: 0; flex: 1; }
+    .nearby .saved-stop-remove { width: 36px; height: 36px; flex: 0 0 36px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 20px; cursor: pointer; }
+    .nearby .saved-stop-remove:hover { background: #e8eef6; }
+    .favorite-stop-toggle { width: 100%; margin-top: 8px; padding: 7px 9px; border: 1px solid #d1d5db; border-radius: 5px; background: #fff; color: #222; font: inherit; cursor: pointer; }
+    .favorite-stop-toggle:hover { background: #f3f4f6; }
+    .nearby small { color: #777; white-space: nowrap; }
+    .user-dot { width: 16px; height: 16px; border-radius: 50%; background: #2563eb; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(37,99,235,0.35), 0 1px 4px rgba(0,0,0,0.4); }
+    body.dark-ui .stop-results, body.dark-ui .nearby { background: #1f2937; color: #f9fafb; }
+    body.dark-ui .stop-results li.active, body.dark-ui .stop-results li:hover, body.dark-ui .nearby button.stop-item:hover { background: #374151; }
+    body.dark-ui .nearby .saved-stop-remove:hover, body.dark-ui .favorite-stop-toggle:hover { background: #374151; }
+    body.dark-ui .favorite-stop-toggle { border-color: #4b5563; background: #1f2937; color: #f9fafb; }
+    body.dark-ui .stop-results small, body.dark-ui .nearby small, body.dark-ui .stop-results li.empty { color: #cbd5e1; }
+    @media (max-width: 600px) { .nearby { top: 120px; left: 10px; right: 10px; width: auto; } }
+    @media (max-width: 600px) {
+      body { overflow: hidden; }
+      #map { height: 100dvh; }
+      .map-controls { gap: 4px; max-height: calc(100dvh - 120px); overflow-y: auto; overscroll-behavior: contain; }
+      .map-controls input, .map-controls select, .map-controls button, .map-controls label { min-height: 36px; padding: 4px 7px; font-size: 12px; }
+      .map-controls label { font-size: 12px; }
+      .map-controls input[type="checkbox"] { min-height: 0; }
+      .maplibregl-ctrl-top-left { top: 170px; }
+      .status-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 10px; }
+      .status-box h3 { display: none; }
+      #status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+      #last-updated { margin-top: 0; white-space: nowrap; font-size: 11px; }
+      .bus-details { padding: 10px 12px; overscroll-behavior: contain; }
+      .bus-details h3 { margin-bottom: 5px; font-size: 15px; }
+      .bus-details-row { gap: 8px; margin: 3px 0; font-size: 12px; }
+      .bus-details-row b { flex-basis: 40%; }
+      .bus-details-stops { margin: 6px 0; padding-top: 5px; }
+      .bus-details-stops h4 { margin-bottom: 3px; font-size: 12px; }
+      .bus-details-stops li { gap: 8px; padding: 3px 0; font-size: 11px; }
+      .bus-details-stops small { font-size: 10px; }
+      .bus-details-close { min-width: 30px; min-height: 30px; padding: 0 5px; }
+      .bus-details-follow { min-height: 36px; margin-top: 6px; padding: 6px 8px; font-size: 12px; }
+      .bus-details-row { align-items: flex-start; }
+      .bus-details-row span { min-width: 0; flex: 1; text-align: right; overflow-wrap: anywhere; }
+      .nearby { position: fixed; top: 178px; max-height: calc(100dvh - 240px); overflow-y: auto; overscroll-behavior: contain; }
+      .maplibregl-popup { max-width: calc(100vw - 24px) !important; }
+    }
+    @media (max-width: 360px) {
+      .bus-details.visible ~ #map .maplibregl-ctrl-top-left { display: none !important; }
+    }
+    /* ---- Toolbar polish, menu, About box, connection dot ---- */
+    .map-controls input, .map-controls select, .map-controls button, .map-controls label { border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.18), 0 4px 14px rgba(0,0,0,0.12); }
+    .map-controls button { cursor: pointer; transition: background 0.15s; }
+    .map-controls button:hover { background: #f3f4f6; }
+    .map-controls :focus-visible, .menu-panel :focus-visible, .about-card :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+    .status-box { border-radius: 12px; }
+    .status-dot { position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: #9ca3af; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.15); }
+    .status-dot[data-state="ok"] { background: #22c55e; }
+    .status-dot[data-state="old"] { background: #f59e0b; }
+    .status-dot[data-state="error"] { background: #ef4444; }
+    .menu-panel { position: fixed; z-index: 1200; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 6px; overflow-y: auto; background: #fff; color: #222; border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.28); }
+    .menu-panel[hidden] { display: none; }
+    .map-controls.menu-open { z-index: 1200; } /* keep the open menu above the other panels */
+    .map-controls .menu-panel button, .map-controls .menu-panel label { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 10px; border-radius: 8px; background: transparent; box-shadow: none; text-align: left; font-size: 14px; cursor: pointer; }
+    .map-controls .menu-panel button:hover, .map-controls .menu-panel label:hover { background: #f3f4f6; }
+    .map-controls .menu-panel input[type="checkbox"] { flex: 0 0 18px; width: 18px; height: 18px; min-width: 18px; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
+    .menu-sep { height: 1px; margin: 4px 6px; background: #e5e7eb; }
+    .about { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(15,23,42,0.55); }
+    .about[hidden] { display: none; }
+    .about-card { position: relative; box-sizing: border-box; width: min(460px, 100%); max-height: 100%; overflow-y: auto; padding: 20px 22px; border-radius: 14px; background: #fff; color: #222; box-shadow: 0 10px 40px rgba(0,0,0,0.35); font-size: 14px; line-height: 1.5; }
+    .about-card h2 { margin: 0 30px 10px 0; font-size: 19px; }
+    .about-card p { margin: 0 0 10px; }
+    .about-card a { color: #2563eb; }
+    .about-card .bus-details-close { position: absolute; top: 10px; right: 12px; float: none; }
+    .toast { position: fixed; left: 50%; bottom: 72px; z-index: 2100; transform: translate(-50%, 12px); padding: 9px 14px; border-radius: 999px; background: #111827; color: #fff; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    body.dark-ui .map-controls button:hover { background: #374151; }
+    body.dark-ui .status-dot { border-color: #1f2937; }
+    body.dark-ui .menu-panel, body.dark-ui .about-card { background: #1f2937; color: #f9fafb; }
+    body.dark-ui .map-controls .menu-panel button, body.dark-ui .map-controls .menu-panel label { background: transparent; }
+    body.dark-ui .map-controls .menu-panel button:hover, body.dark-ui .map-controls .menu-panel label:hover { background: #374151; }
+    body.dark-ui .menu-sep { background: #374151; }
+    body.dark-ui .about-card a { color: #93c5fd; }
+    body.dark-ui .toast { background: #f9fafb; color: #111827; }
+  </style>
+</head>
+<body>
+  <div class="status-box">
+    <span id="status-dot" class="status-dot" data-state="loading" aria-hidden="true"></span>
+    <h3>Örebro Live Bus Map</h3>
+    <div id="status"></div>
+    <div id="last-updated"></div>
+  </div>
+  <div class="map-controls">
+    <input id="bus-search" type="search" data-i18n-placeholder="searchBuses" aria-label="Search buses">
+    <div class="stop-search-wrap">
+      <input id="stop-search" type="search" data-i18n-placeholder="searchStops" autocomplete="off" aria-label="Search stops">
+      <ul id="stop-results" class="stop-results" hidden></ul>
+    </div>
+    <select id="route-filter" aria-label="Filter by route"><option value="all"></option></select>
+    <button id="clear-route" type="button" hidden data-i18n="clearRoute"></button>
+    <button id="menu-toggle" type="button" aria-expanded="false" aria-controls="menu-panel">&#9776; <span data-i18n="menu"></span></button>
+    <div id="menu-panel" class="menu-panel" hidden>
+      <button id="near-me" type="button" data-i18n="nearMe"></button>
+      <button id="saved-stops" type="button" data-i18n="savedStops"></button>
+      <div class="menu-sep"></div>
+      <label><input id="inactive-toggle" type="checkbox"> <span data-i18n="showInactive"></span></label>
+      <label><input id="stops-toggle" type="checkbox" checked> <span data-i18n="showStops"></span></label>
+      <div class="menu-sep"></div>
+      <button id="theme-toggle" type="button"></button>
+      <button id="lang-toggle" type="button"></button>
+      <button id="copy-link" type="button" data-i18n="copyLink"></button>
+      <button id="about-btn" type="button" data-i18n="about"></button>
+    </div>
+  </div>
+  <aside id="nearby" class="nearby" hidden aria-live="polite">
+    <button id="nearby-close" class="bus-details-close" type="button" aria-label="Close">×</button>
+    <div id="nearby-content"></div>
+  </aside>
+  <aside id="bus-details" class="bus-details" aria-live="polite">
+    <button id="bus-details-close" class="bus-details-close" type="button" aria-label="Close bus details">×</button>
+    <div id="bus-details-content"></div>
+  </aside>
+  <div id="map"></div>
+  <div id="about" class="about" hidden>
+    <div class="about-card" role="dialog" aria-modal="true" aria-labelledby="about-title">
+      <button class="bus-details-close" type="button" data-about-close aria-label="Close">×</button>
+      <h2 id="about-title" data-i18n="aboutTitle"></h2>
+      <p data-i18n="aboutIntro"></p>
+      <p data-i18n="aboutData"></p>
+      <p data-i18n="aboutDelays"></p>
+      <p data-i18n="aboutUnofficial"></p>
+      <p data-i18n="aboutPrivacy"></p>
+      <p><span data-i18n="aboutMap"></span><br>
+        <a href="https://www.trafiklab.se/" target="_blank" rel="noopener noreferrer">Trafiklab</a> ·
+        <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> ·
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a></p>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+
+  <script>
+
+
+
+    let pollIntervalMs = 10000; // replaced by the server's SIRI_CACHE_SECONDS setting (see /api/config)
+
+    // ---- Language (English / Svenska) ----
+    const I18N = {
+      en: {
+        loading: 'Loading live buses...', lastUpdate: 'Last update', searchBuses: 'Search route, bus ID, stop or destination',
+        searchStops: 'Search stops', allRoutes: 'All routes', route: 'Route {0}', clearRoute: 'Clear route',
+        showInactive: 'Show inactive', showStops: 'Show stops', nearMe: 'Near me', savedStops: 'Saved stops', saveStop: 'Save stop', removeSavedStop: 'Remove', noSavedStops: 'No saved stops yet', darkMap: 'Dark map', lightMap: 'Light map',
+        destination: 'Destination', authority: 'Traffic authority', company: 'Bus company & fleet #', vehicleId: 'Vehicle ID',
+        nextStop: 'Next stop', estimatedTime: 'Estimated time', speed: 'Speed', status: 'Status', scheduleStatus: 'Schedule status',
+        followBus: 'Follow bus', stopFollowing: 'Stop following', heading: 'Heading {0}°',
+        positionReport: 'Position report', justNow: 'Just now', secondsAgo: '{0}s ago', minutesAgo: '{0} min ago', stale: 'Stale', unknown: 'Unknown',
+        etaInMinutes: 'in {0} min', etaDue: 'due now', etaMinutesAgo: '{0} min ago',
+        upcomingStops: 'Following stops', lateMinutes: '{0} min late', earlyMinutes: '{0} min early',
+        notMapped: 'Not mapped', notInFeed: 'Not in feed', line: 'Line {0}', bus: 'Bus', notInService: 'Not in service',
+        delayNA: 'Not applicable (not in service)', noDelay: 'No delay data', onTime: 'On time',
+        late: '{0} min late ({1}s)', lateS: '{0}s late', early: '{0} min early ({1}s)', earlyS: '{0}s early',
+        activeBuses: 'Active buses: {0}', activeBusesLoading: 'Active buses: {0} (loading routes...)',
+        showingBuses: 'Showing {0} of {1} buses', errFeed: 'Connection problem. Showing the last known positions and retrying…',
+        errNetex: 'Could not load route and stop data. Retrying…',
+        noDepartures: 'No departures in the next 4 hours', cancelled: 'Cancelled',
+        nearbyTitle: 'Nearest stops', locating: 'Finding your location…', locDenied: 'Could not get your location. Allow location access for this site in the browser.',
+        locUnavailable: 'Your device could not work out its location. On Windows, check that Location services are turned on in Settings > Privacy & security > Location.', locTimeout: 'Finding your location took too long. Try again.',
+        locUnsupported: 'Your browser cannot share its location.', stopsLoading: 'Stops are still loading, try again in a moment.',
+        noStops: 'No matching stops',
+        menu: 'Menu', copyLink: 'Copy link', linkCopied: 'Link copied', about: 'About', close: 'Close', dataOld: 'data is old',
+        aboutTitle: 'About this map',
+        aboutIntro: 'A live map of the buses in Örebro län. Positions, delays and next stops update every few seconds.',
+        aboutData: 'Timetables and stops come from NeTEx Regional and live positions from SIRI Regional: open data from Trafiklab / Samtrafiken (Länstrafiken Örebro).',
+        aboutDelays: 'Delays are worked out by comparing the expected time in SIRI with the timetable. Buses that are not in service are hidden unless you tick "Show inactive".',
+        aboutUnofficial: 'This is an independent hobby project. It is not run or endorsed by Länstrafiken Örebro, Samtrafiken or Trafiklab. Always check official sources when you plan a trip.',
+        aboutPrivacy: 'Your location is only used in your browser to find stops near you and is never sent to the server. Saved stops are stored on your device.',
+        aboutMap: 'Map © OpenStreetMap contributors, served by OpenFreeMap.'
+      },
+      sv: {
+        loading: 'Laddar bussar...', lastUpdate: 'Senast uppdaterad', searchBuses: 'Sök linje, buss-ID, hållplats eller destination',
+        searchStops: 'Sök hållplats', allRoutes: 'Alla linjer', route: 'Linje {0}', clearRoute: 'Dölj linjesträckning',
+        showInactive: 'Visa ej i trafik', showStops: 'Visa hållplatser', nearMe: 'Nära mig', savedStops: 'Sparade hållplatser', saveStop: 'Spara hållplats', removeSavedStop: 'Ta bort', noSavedStops: 'Inga sparade hållplatser ännu', darkMap: 'Mörk karta', lightMap: 'Ljus karta',
+        destination: 'Destination', authority: 'Trafikhuvudman', company: 'Bussbolag & fordonsnr', vehicleId: 'Fordons-ID',
+        nextStop: 'Nästa hållplats', estimatedTime: 'Beräknad tid', speed: 'Hastighet', status: 'Status', scheduleStatus: 'Tidtabellsstatus',
+        followBus: 'Följ bussen', stopFollowing: 'Sluta följa', heading: 'Riktning {0}°',
+        positionReport: 'Positionsrapport', justNow: 'Just nu', secondsAgo: 'för {0} s sedan', minutesAgo: 'för {0} min sedan', stale: 'Inaktuell', unknown: 'Okänt',
+        etaInMinutes: 'om {0} min', etaDue: 'nu', etaMinutesAgo: 'för {0} min sedan',
+        upcomingStops: 'Därefter', lateMinutes: '{0} min försenad', earlyMinutes: '{0} min tidig',
+        notMapped: 'Okänt', notInFeed: 'Saknas i data', line: 'Linje {0}', bus: 'Buss', notInService: 'Ej i trafik',
+        delayNA: 'Ej aktuellt (ej i trafik)', noDelay: 'Ingen förseningsdata', onTime: 'I tid',
+        late: '{0} min försenad ({1}s)', lateS: '{0}s försenad', early: '{0} min före tid ({1}s)', earlyS: '{0}s före tid',
+        activeBuses: 'Aktiva bussar: {0}', activeBusesLoading: 'Aktiva bussar: {0} (laddar linjer...)',
+        showingBuses: 'Visar {0} av {1} bussar', errFeed: 'Anslutningsproblem. Visar senast kända positioner och försöker igen…',
+        errNetex: 'Kunde inte läsa in linje- och hållplatsdata. Försöker igen…',
+        noDepartures: 'Inga avgångar de närmaste 4 timmarna', cancelled: 'Inställd',
+        nearbyTitle: 'Närmaste hållplatser', locating: 'Hittar din plats…', locDenied: 'Kunde inte hämta din plats. Tillåt platsåtkomst för den här sidan i webbläsaren.',
+        locUnavailable: 'Enheten kunde inte avgöra var du är. På Windows: kontrollera att platstjänster är påslagna under Inställningar > Sekretess och säkerhet > Plats.', locTimeout: 'Det tog för lång tid att hitta din plats. Försök igen.',
+        locUnsupported: 'Din webbläsare kan inte dela sin plats.', stopsLoading: 'Hållplatserna laddas fortfarande, försök igen om en stund.',
+        noStops: 'Inga hållplatser hittades',
+        menu: 'Meny', copyLink: 'Kopiera länk', linkCopied: 'Länk kopierad', about: 'Om kartan', close: 'Stäng', dataOld: 'gammal data',
+        aboutTitle: 'Om den här kartan',
+        aboutIntro: 'En livekarta över bussarna i Örebro län. Positioner, förseningar och nästa hållplats uppdateras med några sekunders mellanrum.',
+        aboutData: 'Tidtabeller och hållplatser kommer från NeTEx Regional och livepositioner från SIRI Regional: öppna data från Trafiklab / Samtrafiken (Länstrafiken Örebro).',
+        aboutDelays: 'Förseningar räknas ut genom att jämföra förväntad tid i SIRI med tidtabellen. Bussar som inte är i trafik visas bara om du bockar i "Visa ej i trafik".',
+        aboutUnofficial: 'Det här är ett oberoende hobbyprojekt. Det drivs inte av och stöds inte av Länstrafiken Örebro, Samtrafiken eller Trafiklab. Kontrollera alltid officiella källor när du planerar en resa.',
+        aboutPrivacy: 'Din plats används bara i din webbläsare för att hitta hållplatser nära dig och skickas aldrig till servern. Sparade hållplatser lagras på din enhet.',
+        aboutMap: 'Karta © OpenStreetMap-bidragsgivare, via OpenFreeMap.'
+      }
+    };
+    let LANG = (() => {
+      try { const saved = localStorage.getItem('lang'); if (saved === 'sv' || saved === 'en') return saved; } catch (e) { /* storage blocked */ }
+      return (navigator.language || '').toLowerCase().startsWith('sv') ? 'sv' : 'en';
+    })();
+    function t(key, ...args) {
+      const text = I18N[LANG][key] ?? I18N.en[key] ?? key;
+      return text.replace(/\{(\d+)\}/g, (_, i) => args[i]);
+    }
+    const SIRI_URL = "/api/siri-vehicles";
+    const ET_URL = "/api/siri-estimated";
+    const STATIC_DATA_URL = "/api/static-data";
+    const FLEET_OPERATORS_URL = "/fleet-operators.json";
+    
+    // A shared link looks like  #line=30&lat=59.27&lng=15.21&z=13
+    const hashParams = (() => { try { return new URLSearchParams(location.hash.slice(1)); } catch (e) { return new URLSearchParams(); } })();
+    const startView = (() => {
+      const z = Number(hashParams.get('z')), lat = Number(hashParams.get('lat')), lng = Number(hashParams.get('lng'));
+      const ok = hashParams.has('z') && hashParams.has('lat') && hashParams.has('lng') && [z, lat, lng].every(Number.isFinite) &&
+        Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && z >= 0 && z <= 22;
+      return ok ? { center: [lng, lat], zoom: z } : null;
+    })();
+    let pendingStartLine = hashParams.get('line');
+
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: 'https://tiles.openfreemap.org/styles/liberty',
+      center: startView ? startView.center : [15.15, 59.40],
+      zoom: startView ? startView.zoom : 8.5,
+      attributionControl: {
+        customAttribution: '<a href="https://www.trafiklab.se/" target="_blank" rel="noopener noreferrer">Trafiklab</a> · NeTEx static + SIRI real-time'
+      }
+    });
+    map.addControl(new maplibregl.NavigationControl(), 'top-left');
+
+    const mapControlsEl = document.querySelector('.map-controls');
+    function positionMobileNavigation() {
+      const navigationEl = document.querySelector('.maplibregl-ctrl-top-left');
+      if (!navigationEl) return;
+      const nearbyPanel = document.querySelector('.nearby');
+      if (window.matchMedia('(max-width: 600px)').matches) {
+        const top = Math.ceil(mapControlsEl.getBoundingClientRect().bottom + 8);
+        navigationEl.style.top = `${top}px`;
+        nearbyPanel.style.top = `${top}px`;
+        nearbyPanel.style.maxHeight = `calc(100dvh - ${top + 20}px)`;
+      } else {
+        navigationEl.style.top = '';
+        nearbyPanel.style.top = '';
+        nearbyPanel.style.maxHeight = '';
+      }
+    }
+    new ResizeObserver(positionMobileNavigation).observe(mapControlsEl);
+    window.addEventListener('resize', positionMobileNavigation);
+    map.on('load', positionMobileNavigation);
+
+    const markers = {};
+    const markerData = {};
+    const statusEl = document.getElementById('status');
+    const lastUpdatedEl = document.getElementById('last-updated');
+    const detailsEl = document.getElementById('bus-details');
+    const detailsContentEl = document.getElementById('bus-details-content');
+    const detailsCloseEl = document.getElementById('bus-details-close');
+    const searchEl = document.getElementById('bus-search');
+    const routeFilterEl = document.getElementById('route-filter');
+    const inactiveToggleEl = document.getElementById('inactive-toggle');
+    const themeToggleEl = document.getElementById('theme-toggle');
+    const stopsToggleEl = document.getElementById('stops-toggle');
+    const stopSearchEl = document.getElementById('stop-search');
+    const stopResultsEl = document.getElementById('stop-results');
+    const clearRouteEl = document.getElementById('clear-route');
+    const nearMeEl = document.getElementById('near-me');
+    const savedStopsEl = document.getElementById('saved-stops');
+    const langToggleEl = document.getElementById('lang-toggle');
+    const nearbyEl = document.getElementById('nearby');
+    const nearbyContentEl = document.getElementById('nearby-content');
+    const nearbyCloseEl = document.getElementById('nearby-close');
+
+    // Status box text is remembered so it can be re-translated
+    let statusState = ['loading', []];
+    function setStatus(key, ...args) {
+      statusState = [key, args];
+      statusEl.textContent = t(key, ...args);
+    }
+    function renderLastUpdated() {
+      const time = lastUpdatedAt
+        ? lastUpdatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+        : '—';
+      lastUpdatedEl.textContent = `${t('lastUpdate')}: ${time}` + (connState === 'old' ? ` · ${t('dataOld')}` : '');
+    }
+    let searchTerm = '';
+    let selectedRoute = 'all';
+    let highlightedRoute = 'all';
+    let showInactive = false; // grey "not in service" buses are hidden until you tick the box
+    let darkMap = false;
+    let showStops = true;
+    let stopsGeoJSON = { type: 'FeatureCollection', features: [] };
+
+    const agenciesMap = {};
+    const routesMap = {};
+    const tripsMap = {};
+    const stopsMap = {};
+    const quayNames = {};          // quay id -> stop name (from NeTEx _stops.xml)
+    const delaysByJourney = {};    // trip id -> { delaySec }  (from SIRI EstimatedTimetable)
+    const nextStopByJourney = {};  // trip id -> next stop name
+    const nextStopTimeByJourney = {}; // trip id -> expected time at next stop
+    const upcomingStopsByJourney = {}; // trip id -> next estimated calls
+    const callDelays = {};         // trip id -> { quay id -> { delaySec, cancelled } } (from SIRI EstimatedTimetable)
+    let departuresByQuay = {};     // quay id -> [[journey index, planned departure (sec from service-day midnight)], ...]
+    let journeyList = [];          // journey index -> { id, line, dest, dayTypes (indexes into dayTypeDefs) }
+    let dayTypeDefs = [];          // day type index -> { days, periods, include (Set), exclude (Set) }
+    let openStop = null;           // { popup, name, quays } while a stop popup is open
+    const routeShapesMap = {};
+    const fleetOperators = {};
+    const fleetOperatorPrefixes = {};
+    const STALE_POSITION_MS = 60 * 1000;
+    let staticLoaded = false;
+    let netexLoaded = false;
+    let selectedBusId = null;
+    let followSelectedBus = false;
+    let lastUpdatedAt = null;
+    let routeOptionsKey = '';
+    let connState = 'loading'; // loading | ok | old | error (the coloured dot in the status box)
+    let feedFailures = 0;
+
+    function escapeHTML(value) {
+      return String(value ?? '').replace(/[&<>'"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[ch]));
+    }
+
+    function animateMarkerTo(marker, target) {
+      const start = marker.getLngLat();
+      const startTime = performance.now();
+      const duration = Math.min(Math.max(pollIntervalMs - 500, 800), 4000); // glide until the next update
+      if (marker._animationFrame) cancelAnimationFrame(marker._animationFrame);
+      const step = now => {
+        const progress = Math.min((now - startTime) / duration, 1);
+        const eased = progress * (2 - progress);
+        marker.setLngLat([
+          start.lng + (target[0] - start.lng) * eased,
+          start.lat + (target[1] - start.lat) * eased
+        ]);
+        positionBusDetails();
+        if (followSelectedBus && selectedBusId && markers[selectedBusId] === marker) {
+          map.setCenter(marker.getLngLat());
+        }
+        if (progress < 1) marker._animationFrame = requestAnimationFrame(step);
+      };
+      marker._animationFrame = requestAnimationFrame(step);
+    }
+
+    function renderBusBadge(el, label, color, bearing) {
+      let directionEl = el.querySelector('.bus-direction');
+      let labelEl = el.querySelector('.bus-label');
+      if (!directionEl) {
+        directionEl = document.createElement('span');
+        directionEl.className = 'bus-direction';
+        directionEl.setAttribute('aria-hidden', 'true');
+        labelEl = document.createElement('span');
+        labelEl.className = 'bus-label';
+        el.replaceChildren(directionEl, labelEl);
+      }
+      directionEl.hidden = !Number.isFinite(bearing);
+      if (Number.isFinite(bearing)) directionEl.style.transform = `rotate(${bearing}deg)`;
+      labelEl.textContent = label;
+      el.style.backgroundColor = color;
+      el.title = Number.isFinite(bearing) ? `${label} · ${t('heading', Math.round(bearing))}` : label;
+    }
+
+    function getPositionReport(recordedAt) {
+      if (!Number.isFinite(recordedAt)) return { text: t('unknown'), stale: false };
+      const ageSeconds = Math.max(0, Math.floor((Date.now() - recordedAt) / 1000));
+      const text = ageSeconds < 5 ? t('justNow') : ageSeconds < 60 ? t('secondsAgo', ageSeconds) : t('minutesAgo', Math.floor(ageSeconds / 60));
+      return { text, stale: Date.now() - recordedAt > STALE_POSITION_MS };
+    }
+
+    function formatEstimatedArrival(timestamp) {
+      const differenceMs = timestamp - Date.now();
+      if (differenceMs > 30000) return t('etaInMinutes', Math.ceil(differenceMs / 60000));
+      if (differenceMs >= -30000) return t('etaDue');
+      return t('etaMinutesAgo', Math.ceil(-differenceMs / 60000));
+    }
+
+    function formatUpcomingStopDelay(delaySec, cancelled) {
+      if (cancelled) return t('cancelled');
+      if (typeof delaySec !== 'number' || Number.isNaN(delaySec)) return '';
+      if (Math.abs(delaySec) < 60) return t('onTime');
+      const minutes = Math.round(Math.abs(delaySec) / 60);
+      return delaySec > 0 ? t('lateMinutes', minutes) : t('earlyMinutes', minutes);
+    }
+
+    function renderBusDetails(id) {
+      const info = markerData[id];
+      if (!info) return;
+      selectedBusId = id;
+      const positionReport = getPositionReport(info.recordedAt);
+      const upcomingStops = Array.isArray(info.upcomingStops) ? info.upcomingStops : [];
+      detailsContentEl.innerHTML = `
+        <h3>${escapeHTML(getRouteHeading(info.lineName, info.notInTraffic))}</h3>
+        ${info.destination ? `<div class="bus-details-row"><b>${t('destination')}</b><span>${escapeHTML(info.destination)}</span></div>` : ''}
+        <div class="bus-details-row"><b>${t('authority')}</b><span>${escapeHTML(info.operatorName)}</span></div>
+        <div class="bus-details-row"><b>${t('company')}</b><span>${escapeHTML(info.busCompany || t('notMapped'))} · ${escapeHTML(info.fleetNumber)}</span></div>
+        <div class="bus-details-row"><b>${t('vehicleId')}</b><span>${escapeHTML(info.vehicleId)}</span></div>
+        <div class="bus-details-row${positionReport.stale ? ' stale' : ''}"><b>${t('positionReport')}</b><span>${positionReport.text}${positionReport.stale ? ` · ${t('stale')}` : ''}</span></div>
+        <div class="bus-details-row"><b>${t('nextStop')}</b><span>${escapeHTML(info.stopName || '—')}</span></div>
+        ${info.nextStopTime ? `<div class="bus-details-row"><b>${t('estimatedTime')}</b><span>${escapeHTML(new Date(info.nextStopTime).toLocaleTimeString(LANG === 'sv' ? 'sv-SE' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }))} · ${escapeHTML(formatEstimatedArrival(info.nextStopTime))}</span></div>` : ''}
+        ${upcomingStops.length > 1 ? `<section class="bus-details-stops"><h4>${t('upcomingStops')}</h4><ol>${upcomingStops.slice(1).map(stop => {
+          const time = Number.isFinite(stop.expectedTime) ? new Date(stop.expectedTime).toLocaleTimeString(LANG === 'sv' ? 'sv-SE' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }) : '—';
+          const delay = formatUpcomingStopDelay(stop.delaySec, stop.cancelled);
+          const meta = delay;
+          return `<li class="${stop.cancelled ? 'cancelled' : ''}"><span class="bus-details-stop-name">${escapeHTML(stop.name)}</span><span class="bus-details-stop-meta">${time}${meta ? `<small>${escapeHTML(meta)}</small>` : ''}</span></li>`;
+        }).join('')}</ol></section>` : ''}
+        <div class="bus-details-row"><b>${t('speed')}</b><span>${info.speed == null ? '—' : `${Math.round(info.speed)} km/h`}</span></div>
+        <div class="bus-details-row"><b>${t('status')}</b><span>${escapeHTML(formatDelay(info.delaySec, info.notInTraffic))}</span></div>
+        <button class="bus-details-follow" type="button" aria-pressed="${followSelectedBus}">${t(followSelectedBus ? 'stopFollowing' : 'followBus')}</button>`;
+      detailsEl.classList.add('visible');
+      requestAnimationFrame(positionBusDetails);
+    }
+
+    function positionBusDetails() {
+      if (!selectedBusId || !detailsEl.classList.contains('visible')) return;
+      const marker = markers[selectedBusId];
+      if (!marker) return;
+      const markerRect = marker.getElement().getBoundingClientRect();
+      const margin = 12;
+      const gap = 10;
+      const controlsBottom = mapControlsEl.getBoundingClientRect().bottom + gap;
+      const minTop = Math.min(Math.max(margin, controlsBottom), window.innerHeight - margin);
+      const aboveSpace = Math.max(0, markerRect.top - gap - minTop);
+      const belowSpace = Math.max(0, window.innerHeight - markerRect.bottom - gap - margin);
+      const placeAbove = aboveSpace >= 180 || aboveSpace >= belowSpace;
+      const availableSpace = placeAbove ? aboveSpace : belowSpace;
+      detailsEl.style.maxHeight = `${Math.max(120, Math.min(window.innerHeight - margin * 2, availableSpace))}px`;
+      const panelRect = detailsEl.getBoundingClientRect();
+      const maxLeft = Math.max(margin, window.innerWidth - panelRect.width - margin);
+      const left = Math.max(margin, Math.min(markerRect.left + markerRect.width / 2 - panelRect.width / 2, maxLeft));
+      const top = placeAbove ? markerRect.top - panelRect.height - gap : markerRect.bottom + gap;
+      detailsEl.style.left = `${left}px`;
+      detailsEl.style.top = `${Math.max(margin, Math.min(top, window.innerHeight - panelRect.height - margin))}px`;
+    }
+
+    map.on('move', positionBusDetails);
+    map.on('resize', positionBusDetails);
+    window.addEventListener('resize', positionBusDetails);
+
+    detailsCloseEl.addEventListener('click', () => { selectedBusId = null; followSelectedBus = false; detailsEl.classList.remove('visible'); });
+    detailsContentEl.addEventListener('click', event => {
+      if (!event.target.closest('.bus-details-follow') || !selectedBusId) return;
+      followSelectedBus = !followSelectedBus;
+      if (followSelectedBus && markers[selectedBusId]) {
+        map.jumpTo({ center: markers[selectedBusId].getLngLat(), zoom: Math.max(map.getZoom(), 15) });
+      }
+      renderBusDetails(selectedBusId);
+    });
+
+    function applyFilters() {
+      let visible = 0;
+      Object.keys(markers).forEach(id => {
+        const info = markerData[id];
+        if (!info) return;
+        const text = `${info.lineName} ${info.operatorName} ${info.fleetNumber} ${info.vehicleId} ${info.destination} ${info.stopName}`.toLowerCase();
+        const visibleNow = (!searchTerm || text.includes(searchTerm)) &&
+          (selectedRoute === 'all' || info.lineName === selectedRoute) &&
+          (showInactive || !info.notInTraffic);
+        markers[id].getElement().style.display = visibleNow ? '' : 'none';
+        if (visibleNow) visible++;
+      });
+      if (Object.keys(markers).length) setStatus('showingBuses', visible, Object.keys(markers).length);
+    }
+
+    function updateRouteFilter() {
+      const liveRoutes = Object.values(markerData).map(x => x.lineName);
+      const staticRoutes = Object.values(routesMap).map(x => x.shortName);
+      const routes = [...new Set([...liveRoutes, ...staticRoutes].filter(x => x && x !== '?'))]
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      const oldValue = routeFilterEl.value;
+      const routeKey = routes.join('|');
+      if (routeKey === routeOptionsKey) return;
+      routeOptionsKey = routeKey;
+      routeFilterEl.innerHTML = `<option value="all">${t('allRoutes')}</option>`;
+      routes.forEach(route => {
+        const option = document.createElement('option');
+        option.value = route;
+        option.textContent = t('route', route);
+        routeFilterEl.appendChild(option);
+      });
+      routeFilterEl.value = routes.includes(oldValue) ? oldValue : 'all';
+      if (pendingStartLine && routes.includes(pendingStartLine)) {
+        routeFilterEl.value = selectedRoute = highlightedRoute = pendingStartLine;
+        pendingStartLine = null;
+        applyFilters();
+      }
+      updateRouteHighlight();
+    }
+
+    function updateRouteHighlight() {
+      clearRouteEl.hidden = (highlightedRoute !== 'all' ? highlightedRoute : selectedRoute) === 'all';
+      const source = map.getSource('selected-route');
+      if (!source) return;
+      if (map.getLayer('selected-route-line')) {
+        const routeToHighlight = highlightedRoute !== 'all' ? highlightedRoute : selectedRoute;
+        map.setPaintProperty('selected-route-line', 'line-color', getBusColor(routeToHighlight, false));
+      }
+      const routeToHighlight = highlightedRoute !== 'all' ? highlightedRoute : selectedRoute;
+      const points = routeToHighlight !== 'all' ? routeShapesMap[routeToHighlight] : null;
+      source.setData({
+        type: 'FeatureCollection',
+        features: points ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: points } }] : []
+      });
+    }
+
+    // Bus stops (from NeTEx _stops.xml): dots from zoom 10.5, names from zoom 13
+    function ensureStopLayers() {
+      if (!stopsGeoJSON.features.length) return;
+      try { addStopLayers(); } catch (e) { /* style not ready yet; retried on style.load / idle */ }
+    }
+
+    function addStopLayers() {
+      const visibility = showStops ? 'visible' : 'none';
+      if (!map.getSource('bus-stops')) map.addSource('bus-stops', { type: 'geojson', data: stopsGeoJSON });
+      if (!map.getLayer('bus-stops-circle')) {
+        map.addLayer({
+          id: 'bus-stops-circle', type: 'circle', source: 'bus-stops', minzoom: 10.5,
+          layout: { visibility },
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, 2, 14, 5, 17, 7],
+            'circle-color': '#ffffff', 'circle-stroke-color': '#1f2937', 'circle-stroke-width': 1.5
+          }
+        });
+      }
+      if (!map.getLayer('bus-stops-label')) {
+        map.addLayer({
+          id: 'bus-stops-label', type: 'symbol', source: 'bus-stops', minzoom: 13,
+          layout: {
+            visibility, 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 12,
+            'text-offset': [0, 0.9], 'text-anchor': 'top', 'text-optional': true
+          },
+          paint: {
+            'text-color': darkMap ? '#f3f4f6' : '#1f2937',
+            'text-halo-color': darkMap ? '#111827' : '#ffffff', 'text-halo-width': 1.5
+          }
+        });
+      }
+    }
+
+    function setStopsVisibility() {
+      const visibility = showStops ? 'visible' : 'none';
+      ['bus-stops-circle', 'bus-stops-label'].forEach(id => {
+        if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visibility);
+      });
+    }
+
+    // --- Upcoming departures at a stop -------------------------------------------------------
+    const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const DEPARTURE_WINDOW_SEC = 4 * 3600;
+    const MAX_DEPARTURES = 8;
+
+    // Current date/time in Sweden, plus yesterday's date (trips after midnight belong to yesterday's timetable)
+    function stockholmNow(date = new Date()) {
+      const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Stockholm', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+      }).formatToParts(date).map(p => [p.type, p.value]));
+      const dayOf = offset => {
+        const d = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + offset));
+        return { dateStr: d.toISOString().slice(0, 10), weekday: WEEKDAYS[d.getUTCDay()] };
+      };
+      return { today: dayOf(0), yesterday: dayOf(-1), sec: Number(parts.hour) * 3600 + Number(parts.minute) * 60 + Number(parts.second) };
+    }
+
+    function dayTypeRunsOn(dayTypeId, day) {
+      const def = dayTypeDefs[dayTypeId];
+      if (!def || def.exclude.has(day.dateStr)) return false;
+      if (def.include.has(day.dateStr)) return true;
+      if (def.days.length && !def.days.includes(day.weekday)) return false;
+      return def.periods.some(([from, to]) => day.dateStr >= from && day.dateStr < to);
+    }
+
+    // Planned departures from the timetable, shifted by the live delay when SIRI has one
+    function getUpcomingDepartures(quays, now = stockholmNow()) {
+      const result = [];
+      quays.forEach(quay => {
+        (departuresByQuay[quay] || []).forEach(([journeyIdx, dep]) => {
+          const d = journeyList[journeyIdx];
+          [[now.today, 0], [now.yesterday, 86400]].forEach(([day, shift]) => {
+            const planned = dep - shift; // seconds since today's midnight
+            if (planned < now.sec - 120 - 4 * 3600 || planned > now.sec + DEPARTURE_WINDOW_SEC) return;
+            if (!d.dayTypes.some(id => dayTypeRunsOn(id, day))) return;
+            const live = callDelays[d.id]?.[quay];
+            const delaySec = live && typeof live.delaySec === 'number' ? live.delaySec : null;
+            const expected = planned + (delaySec || 0);
+            if (expected < now.sec - 60) return; // already left
+            result.push({ line: d.line, dest: d.dest, planned, expected, delaySec, cancelled: Boolean(live?.cancelled) });
+          });
+        });
+      });
+      return result.sort((a, b) => a.expected - b.expected).slice(0, MAX_DEPARTURES);
+    }
+
+    function formatClock(sec) {
+      const s = ((Math.round(sec) % 86400) + 86400) % 86400;
+      return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
+    }
+
+    const SAVED_STOPS_KEY = 'orebro-bus-map:saved-stops';
+    function loadSavedStops() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SAVED_STOPS_KEY) || '[]');
+        return Array.isArray(saved) ? saved.filter(stop => stop && typeof stop.key === 'string' && typeof stop.name === 'string' &&
+          Array.isArray(stop.quays) && Array.isArray(stop.coordinates) && stop.coordinates.length === 2 && stop.coordinates.every(Number.isFinite)) : [];
+      } catch (e) { return []; }
+    }
+    let favoriteStops = loadSavedStops();
+    function getFavoriteStopKey(name, quays, coordinates) {
+      const quayIds = [...new Set(quays)].sort();
+      return quayIds.length ? quayIds.join('|') : `${name}|${coordinates.map(value => Number(value).toFixed(5)).join('|')}`;
+    }
+    function saveFavoriteStops() {
+      try { localStorage.setItem(SAVED_STOPS_KEY, JSON.stringify(favoriteStops)); } catch (e) { /* storage blocked */ }
+    }
+    function toggleFavoriteStop(stop) {
+      const key = getFavoriteStopKey(stop.name, stop.quays, stop.coordinates);
+      const index = favoriteStops.findIndex(saved => saved.key === key);
+      if (index >= 0) favoriteStops.splice(index, 1);
+      else favoriteStops.push({ key, name: stop.name, quays: [...stop.quays], coordinates: [...stop.coordinates] });
+      saveFavoriteStops();
+      refreshOpenStop();
+      renderNearby();
+    }
+
+    function buildStopPopupHTML(name, quays, coordinates) {
+      const deps = getUpcomingDepartures(quays);
+      const isSaved = favoriteStops.some(stop => stop.key === getFavoriteStopKey(name, quays, coordinates));
+      const rows = deps.map(d => {
+        const late = d.delaySec !== null && Math.abs(d.delaySec) >= 60;
+        const timeText = late ? `${formatClock(d.expected)} <small>(${d.delaySec > 0 ? '+' : '−'}${Math.round(Math.abs(d.delaySec) / 60)} min)</small>` : formatClock(d.planned);
+        const status = d.cancelled ? ` <small>${t('cancelled')}</small>` : '';
+        return `<tr${d.cancelled ? ' style="text-decoration:line-through;opacity:.6"' : ''}>
+          <td style="padding:2px 8px 2px 0;white-space:nowrap">${timeText}</td>
+          <td style="padding:2px 8px 2px 0"><span class="bus-badge" style="background:${getBusColor(d.line, false)};display:inline-block;cursor:default">${escapeHTML(d.line)}</span></td>
+          <td style="padding:2px 0">${escapeHTML(d.dest || '')}${status}</td></tr>`;
+      }).join('');
+      return `<div class="popup-title">${escapeHTML(name)}</div>` + (deps.length
+        ? `<table style="border-collapse:collapse;font-size:13px">${rows}</table>`
+        : `<div class="popup-row">${t('noDepartures')}</div>`) +
+        `<button class="favorite-stop-toggle" type="button" aria-pressed="${isSaved}">${t(isSaved ? 'removeSavedStop' : 'saveStop')}</button>`;
+    }
+
+    function refreshOpenStop() {
+      if (openStop && openStop.popup.isOpen()) openStop.popup.setHTML(buildStopPopupHTML(openStop.name, openStop.quays, openStop.coordinates));
+    }
+
+    function openStopPopup(f) {
+      const name = f.properties.name;
+      const quays = String(f.properties.quays || '').split(',').filter(Boolean);
+      const coordinates = f.geometry.coordinates.slice();
+      if (openStop) openStop.popup.remove();
+      const popup = new maplibregl.Popup({ offset: 8, maxWidth: '340px' })
+        .setLngLat(coordinates)
+        .setHTML(buildStopPopupHTML(name, quays, coordinates))
+        .addTo(map);
+      openStop = { popup, name, quays, coordinates };
+      popup.on('close', () => { if (openStop && openStop.popup === popup) openStop = null; });
+    }
+
+    document.addEventListener('click', event => {
+      if (event.target.closest('.favorite-stop-toggle') && openStop) toggleFavoriteStop(openStop);
+    });
+
+    function focusStop(f) {
+      map.flyTo({ center: f.geometry.coordinates.slice(), zoom: Math.max(map.getZoom(), 16), essential: true });
+      openStopPopup(f);
+    }
+
+    map.on('click', 'bus-stops-circle', e => {
+      const f = e.features && e.features[0];
+      if (f) openStopPopup(f);
+    });
+    map.on('mouseenter', 'bus-stops-circle', () => { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', 'bus-stops-circle', () => { map.getCanvas().style.cursor = ''; });
+    stopsToggleEl.addEventListener('change', () => { showStops = stopsToggleEl.checked; ensureStopLayers(); setStopsVisibility(); });
+
+    function highlightRoute(route) {
+      if (!route || route === '?') return;
+      highlightedRoute = route;
+      if (!map.isStyleLoaded() || !map.getSource('selected-route')) {
+        map.once('idle', () => highlightRoute(route));
+        return;
+      }
+      ensureRouteLayer();
+      updateRouteHighlight();
+    }
+
+    function ensureRouteLayer() {
+      if (!map.isStyleLoaded()) return;
+      if (!map.getSource('selected-route')) {
+        map.addSource('selected-route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      }
+      if (!map.getLayer('selected-route-line')) {
+        map.addLayer({ id: 'selected-route-line', type: 'line', source: 'selected-route', paint: { 'line-color': getBusColor(highlightedRoute !== 'all' ? highlightedRoute : selectedRoute, false), 'line-width': 5, 'line-opacity': 0.8 } });
+      }
+      updateRouteHighlight();
+      ensureStopLayers();
+    }
+
+    map.on('load', ensureRouteLayer);
+    map.on('style.load', () => {
+      ensureRouteLayer();
+      ensureStopLayers();
+      map.once('idle', ensureRouteLayer);
+    });
+
+    searchEl.addEventListener('input', () => { searchTerm = searchEl.value.trim().toLowerCase(); applyFilters(); });
+    routeFilterEl.addEventListener('change', () => { selectedRoute = routeFilterEl.value; highlightedRoute = selectedRoute; applyFilters(); updateRouteHighlight(); });
+    inactiveToggleEl.addEventListener('change', () => { showInactive = inactiveToggleEl.checked; applyFilters(); });
+    function clearRoute() {
+      highlightedRoute = 'all';
+      selectedRoute = 'all';
+      routeFilterEl.value = 'all';
+      applyFilters();
+      updateRouteHighlight();
+    }
+    clearRouteEl.addEventListener('click', clearRoute);
+    themeToggleEl.addEventListener('click', () => {
+      darkMap = !darkMap;
+      document.body.classList.toggle('dark-ui', darkMap);
+      // diff:false = replace the whole style, so our own sources/layers are rebuilt on 'style.load'
+      map.setStyle(darkMap ? 'https://tiles.openfreemap.org/styles/dark' : 'https://tiles.openfreemap.org/styles/liberty', { diff: false });
+      map.once('idle', ensureRouteLayer);
+      setTimeout(ensureRouteLayer, 1000);
+      setTimeout(ensureStopLayers, 1500);
+      setTimeout(ensureStopLayers, 3500);
+      themeToggleEl.textContent = darkMap ? t('lightMap') : t('darkMap');
+    });
+
+    function netexElements(doc, name) {
+      return [...doc.getElementsByTagNameNS('*', name)];
+    }
+
+    function netexText(parent, name) {
+      return netexElements(parent, name)[0]?.textContent?.trim() || '';
+    }
+
+    function netexRef(parent, name) {
+      return netexElements(parent, name)[0]?.getAttribute('ref') || '';
+    }
+
+    function normalizeNetexId(value) {
+      const text = String(value || '').trim();
+      return text.includes(':') ? text.split(':').pop() : text;
+    }
+
+    // The server boils the NeTEx timetable down to a small JSON file (see netex-build.js), so the
+    // browser does not have to download and parse ~70 MB of XML.
+    async function loadStaticFile() {
+      const res = await fetch(STATIC_DATA_URL);
+      if (!res.ok) throw new Error(`Static data HTTP ${res.status}`);
+      const data = await res.json();
+
+      data.lines.forEach(name => { routesMap[name] = { agencyId: 'orebro', shortName: name, longName: '', type: 3 }; });
+      journeyList = data.journeys.map(([id, lineIdx, destIdx, dayTypes]) => {
+        const line = data.lines[lineIdx];
+        const dest = data.dests[destIdx] || '';
+        tripsMap[id] = { routeId: line, headsign: dest, shapeId: '' };
+        return { id, line, dest, dayTypes };
+      });
+      Object.entries(data.shapes).forEach(([name, coords]) => { routeShapesMap[name] = coords; });
+      Object.assign(quayNames, data.quays);
+      departuresByQuay = data.deps;
+      dayTypeDefs = data.dayTypes.map(d => ({ days: d.days, periods: d.periods, include: new Set(d.include), exclude: new Set(d.exclude) }));
+      stopsGeoJSON = {
+        type: 'FeatureCollection',
+        features: data.stops.map(([name, lon, lat, quays]) => ({
+          type: 'Feature', properties: { name, quays }, geometry: { type: 'Point', coordinates: [lon, lat] }
+        }))
+      };
+
+      staticLoaded = true;
+      netexLoaded = true;
+      updateRouteHighlight();
+      updateRouteFilter(); // applies the line from a shared link, if any
+      pendingStartLine = null;
+      if (map.isStyleLoaded()) ensureStopLayers(); else map.once('idle', ensureStopLayers);
+    }
+
+    // Tries again a few times (the server may still be preparing the data, or the network blinked)
+    async function loadStaticData() {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        try {
+          await loadStaticFile();
+          console.info('Loaded NeTEx Regional static data');
+          return true;
+        } catch (e) {
+          console.error('Could not load static data:', e);
+          setStatus('errNetex');
+          await new Promise(resolve => setTimeout(resolve, Math.min(4000 * (attempt + 1), 20000)));
+        }
+      }
+      return false;
+    }
+
+    async function loadFleetOperators() {
+      try {
+        const res = await fetch(`${FLEET_OPERATORS_URL}?v=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        Object.assign(fleetOperators, data.fleetOperators || {});
+        Object.assign(fleetOperatorPrefixes, data.fleetOperatorPrefixes || {});
+      } catch (e) {
+        console.warn('Could not load manual fleet/operator mapping:', e);
+      }
+    }
+
+    function getBusCompany(fleetNumber) {
+      if (fleetOperators[fleetNumber]) return fleetOperators[fleetNumber];
+      const prefix = Object.keys(fleetOperatorPrefixes)
+        .sort((a, b) => b.length - a.length)
+        .find(value => String(fleetNumber).startsWith(value));
+      return prefix ? fleetOperatorPrefixes[prefix] : '';
+    }
+
+    function getDisplayFleetNumber(vehicleId, fallback) {
+      const match = String(vehicleId || '').match(/(\d{4})$/);
+      return match ? match[1].replace(/^0+(?=\d)/, '') : fallback;
+    }
+
+    function isTrain(routeInfo, vehicleId, vehicleLabel, tripId, routeId, lat, lng, lineName) {
+      if (routeInfo) {
+        if (routeInfo.type === 2 || (routeInfo.type >= 100 && routeInfo.type < 200)) return true;
+        if (routeInfo.type === 3 || (routeInfo.type >= 700 && routeInfo.type < 800)) return false;
+      }
+
+      const idStr = String(vehicleId || '');
+      if (idStr.startsWith('9031') && !idStr.startsWith('9031018')) {
+        return true;
+      }
+      // 90310185... is used by railway vehicles; bus fleets use 90310180...
+      if (idStr.startsWith('90310185')) {
+        return true;
+      }
+
+      const combined = `${vehicleId} ${vehicleLabel} ${tripId} ${routeId} ${routeInfo?.longName || ''}`.toLowerCase();
+      if (
+        combined.includes('tag') ||
+        combined.includes('tåg') ||
+        combined.includes('rail') ||
+        combined.includes('train') ||
+        combined.includes('bergslagen') ||
+        combined.includes('tib') ||
+        combined.includes('mälartåg') ||
+        combined.includes('västtåg') ||
+        /\b(sj|x\d{2}|er\d)\b/i.test(combined)
+      ) {
+        return true;
+      }
+
+      const hasKnownBusLine = Boolean(lineName && lineName !== '?');
+      const outsideOrebroCounty = lat < 58.75 || lat > 60.15 || lng < 14.25 || lng > 15.80;
+      if (!hasKnownBusLine && outsideOrebroCounty) {
+        return true;
+      }
+
+      return false;
+    }
+
+    function isNotInTraffic(trip, lineName, headsign) {
+      if (trip?.scheduleRelationship === 3) return true;
+      if (!lineName || lineName === '?') return false;
+      const text = `${lineName} ${headsign}`.toLowerCase();
+      if (text.includes('ej i trafik') || text.includes('not in traffic') || text.includes('not in service')) {
+        return true;
+      }
+      return false;
+    }
+
+    function getBusColor(lineName, notInTraffic) {
+      if (notInTraffic) {
+        return '#757575';
+      }
+
+      const num = parseInt(String(lineName).trim(), 10);
+
+      if ([400, 500, 700].includes(num)) {
+        return '#f59223';
+      }
+      if (num === 1 || num === 2) {
+        return '#6ba427';
+      }
+      if ([3, 4, 5, 6, 7, 8, 11, 30, 51, 52].includes(num)) {
+        return '#0f994b';
+      }
+      if (!Number.isNaN(num) && num >= 200 && num <= 890) {
+        return '#0a70bd';
+      }
+      return '#757575';
+    }
+
+    function formatDelay(delaySec, notInTraffic) {
+      if (notInTraffic) return t('delayNA');
+      if (typeof delaySec !== 'number' || Number.isNaN(delaySec)) return t('noDelay');
+      const mins = Math.round(Math.abs(delaySec) / 60);
+      const secs = Math.abs(delaySec);
+      if (secs < 30) return t('onTime');
+      if (delaySec > 0) return mins > 0 ? t('late', mins, secs) : t('lateS', secs);
+      return mins > 0 ? t('early', mins, secs) : t('earlyS', secs);
+    }
+
+    function getRouteHeading(lineName, notInTraffic) {
+      if (notInTraffic) return t('notInService');
+      if (lineName && lineName !== '?') return /^linje\s/i.test(lineName) ? lineName : t('line', lineName);
+      return t('bus');
+    }
+
+    function badgeLabel(lineName, notInTraffic) {
+      return notInTraffic ? t('notInService') : (lineName === '?' ? t('bus') : lineName);
+    }
+
+    function getDestination(tripId, tripInfo, routeInfo, notInTraffic, lineName, liveDestination) {
+      if (notInTraffic) {
+        return '';
+      }
+      const rawHeadsign = (tripInfo?.headsign || '').trim();
+      if (rawHeadsign && !/^linje\s/i.test(rawHeadsign)) {
+        return rawHeadsign;
+      }
+      const siriDestination = String(liveDestination || '').trim();
+      if (siriDestination && !/^linje\s/i.test(siriDestination)) {
+        return siriDestination;
+      }
+      const longName = (routeInfo?.longName || '').trim();
+      if (longName && !/^linje\s/i.test(longName)) {
+        return longName;
+      }
+      return '';
+    }
+
+    let isUpdating = false;
+
+    // SIRI EstimatedTimetable: planned vs expected time at each journey's next stop = delay
+    let etPollMs = 20000; // delays / next stop feed; replaced by the server's setting (see /api/config)
+    async function loadEstimated() {
+      try {
+        const res = await fetch(ET_URL);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const xml = new DOMParser().parseFromString(await res.text(), 'application/xml');
+        const seen = new Set();
+        netexElements(xml, 'EstimatedVehicleJourney').forEach(journey => {
+          // Trips are identified either by EstimatedVehicleJourneyCode or by FramedVehicleJourneyRef/DatedVehicleJourneyRef
+          const code = normalizeNetexId(netexText(journey, 'EstimatedVehicleJourneyCode') || netexText(journey, 'DatedVehicleJourneyRef'));
+          const calls = netexElements(journey, 'EstimatedCall');
+          const call = calls[0]; // passed calls are in RecordedCalls
+          if (!code || !call) return;
+          const pairs = [['AimedDepartureTime', 'ExpectedDepartureTime'], ['AimedArrivalTime', 'ExpectedArrivalTime']];
+          let delaySec = null;
+          for (const [aimedName, expectedName] of pairs) {
+            const aimed = Date.parse(netexText(call, aimedName));
+            const expected = Date.parse(netexText(call, expectedName));
+            if (Number.isFinite(aimed) && Number.isFinite(expected)) { delaySec = Math.round((expected - aimed) / 1000); break; }
+          }
+          seen.add(code);
+          delete nextStopByJourney[code];
+          delete nextStopTimeByJourney[code];
+          delete upcomingStopsByJourney[code];
+          const perCall = {};
+          const upcomingStops = [];
+          calls.forEach(c => {
+            const quay = normalizeNetexId(netexText(c, 'StopPointRef'));
+            let d = null;
+            for (const [aimedName, expectedName] of pairs) {
+              const a = Date.parse(netexText(c, aimedName));
+              const x = Date.parse(netexText(c, expectedName));
+              if (Number.isFinite(a) && Number.isFinite(x)) { d = Math.round((x - a) / 1000); break; }
+            }
+            const cancelled = netexText(c, 'Cancellation') === 'true';
+            if (quay) perCall[quay] = { delaySec: d, cancelled };
+            const name = quayNames[quay];
+            if (name) {
+              const expected = Date.parse(netexText(c, 'ExpectedArrivalTime') || netexText(c, 'ExpectedDepartureTime'));
+              upcomingStops.push({ name, expectedTime: Number.isFinite(expected) ? expected : null, delaySec: d, cancelled });
+            }
+          });
+          callDelays[code] = perCall;
+          if (delaySec !== null) delaysByJourney[code] = { delaySec };
+          const stopName = quayNames[normalizeNetexId(netexText(call, 'StopPointRef'))];
+          if (stopName) nextStopByJourney[code] = stopName;
+          const expectedTime = Date.parse(netexText(call, 'ExpectedArrivalTime') || netexText(call, 'ExpectedDepartureTime'));
+          if (Number.isFinite(expectedTime)) nextStopTimeByJourney[code] = expectedTime;
+          if (upcomingStops.length) upcomingStopsByJourney[code] = upcomingStops.slice(0, 5);
+        });
+        Object.keys(delaysByJourney).forEach(k => { if (!seen.has(k)) delete delaysByJourney[k]; });
+        Object.keys(nextStopByJourney).forEach(k => { if (!seen.has(k)) delete nextStopByJourney[k]; });
+        Object.keys(nextStopTimeByJourney).forEach(k => { if (!seen.has(k)) delete nextStopTimeByJourney[k]; });
+        Object.keys(upcomingStopsByJourney).forEach(k => { if (!seen.has(k)) delete upcomingStopsByJourney[k]; });
+        Object.keys(callDelays).forEach(k => { if (!seen.has(k)) delete callDelays[k]; });
+        refreshOpenStop();
+        updateBuses();
+      } catch (e) {
+        console.warn('Could not load SIRI EstimatedTimetable (delays unavailable):', e);
+      }
+    }
+
+    // SIRI "Delay" is an ISO 8601 duration such as PT2M30S or -PT45S; returns seconds or null
+    function parseIsoDuration(text) {
+      const m = /^(-)?P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(String(text || '').trim());
+      if (!m) return null;
+      const sec = (Number(m[2] || 0) * 86400) + (Number(m[3] || 0) * 3600) + (Number(m[4] || 0) * 60) + Number(m[5] || 0);
+      return m[1] ? -sec : sec;
+    }
+
+    async function loadSiriVehicles() {
+      const res = await fetch(SIRI_URL);
+      if (!res.ok) throw new Error(`SIRI HTTP ${res.status}`);
+      const xml = new DOMParser().parseFromString(await res.text(), 'application/xml');
+      return netexElements(xml, 'VehicleActivity').map((activity, index) => {
+        const journey = netexElements(activity, 'MonitoredVehicleJourney')[0];
+        const ref = netexText(journey, 'DatedVehicleJourneyRef');
+        const location = netexElements(journey, 'VehicleLocation')[0];
+        const lat = Number(netexText(location, 'Latitude'));
+        const lng = Number(netexText(location, 'Longitude'));
+        const vehicleId = netexText(journey, 'VehicleRef');
+        const bearingText = netexText(journey, 'Bearing');
+        const bearing = bearingText ? Number(bearingText) : null;
+        const recordedAt = Date.parse(netexText(activity, 'RecordedAtTime'));
+        if (!vehicleId || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        return {
+          id: vehicleId || `siri-${index}`,
+          vehicle: {
+            vehicle: { id: vehicleId },
+            trip: { tripId: normalizeNetexId(ref), scheduleRelationship: ref.endsWith(':0') ? 3 : 0, destinationName: netexText(journey, 'DestinationName') },
+            position: { latitude: lat, longitude: lng, speed: Number(netexText(journey, 'Velocity')), bearing: Number.isFinite(bearing) ? bearing : null, recordedAt: Number.isFinite(recordedAt) ? recordedAt : null },
+            delaySec: parseIsoDuration(netexText(journey, 'Delay')),
+            stopId: ''
+          }
+        };
+      }).filter(Boolean);
+    }
+
+    async function updateBuses() {
+      if (isUpdating) return;
+      isUpdating = true;
+
+      try {
+        const message = { entity: await loadSiriVehicles() };
+        const activeIds = new Set();
+
+        message.entity.forEach(entity => {
+          if (!entity.vehicle || !entity.vehicle.position) return;
+
+          const id = entity.vehicle.vehicle?.id || entity.id;
+          const sourceFleetNumber = entity.vehicle.vehicle?.label || id;
+          const fleetNumber = getDisplayFleetNumber(id, sourceFleetNumber);
+          const trip = entity.vehicle.trip;
+          const tripId = trip?.tripId || '';
+          const tripInfo = tripsMap[tripId];
+          const routeId = trip?.routeId || tripInfo?.routeId || '';
+          const routeInfo = routesMap[routeId];
+          const { latitude: lat, longitude: lng } = entity.vehicle.position;
+
+          const lineName = routeInfo?.shortName || '?';
+          const headsign = tripInfo?.headsign || routeInfo?.longName || '';
+          const notInTraffic = isNotInTraffic(trip, lineName, headsign) || !routeInfo;
+
+          if (isTrain(routeInfo, id, sourceFleetNumber, tripId, routeId, lat, lng, lineName)) return;
+
+          const operatorName = (routeInfo?.agencyId && agenciesMap[routeInfo.agencyId]) || 'Länstrafiken Örebro';
+          const busCompany = getBusCompany(id) || getBusCompany(sourceFleetNumber);
+          const routeHeading = getRouteHeading(lineName, notInTraffic);
+          const destination = getDestination(tripId, tripInfo, routeInfo, notInTraffic, lineName, trip?.destinationName);
+          const color = getBusColor(lineName, notInTraffic);
+          const badgeText = badgeLabel(lineName, notInTraffic);
+          const delaySec = delaysByJourney[tripId]?.delaySec ?? null; // from SIRI EstimatedTimetable
+
+          // Between feed updates, skip stops whose expected time passed more than 45 s ago
+          const allUpcoming = upcomingStopsByJourney[tripId] || [];
+          let passedStops = 0;
+          while (passedStops < allUpcoming.length - 1 && allUpcoming[passedStops].expectedTime && allUpcoming[passedStops].expectedTime < Date.now() - 45000) passedStops++;
+          const upcomingStops = allUpcoming.slice(passedStops);
+          const stopName = passedStops ? upcomingStops[0].name : (nextStopByJourney[tripId] || '');
+          const nextStopTime = passedStops ? upcomingStops[0].expectedTime : (nextStopTimeByJourney[tripId] || null);
+          const speed = entity.vehicle.position.speed;
+
+          markerData[id] = { lineName, operatorName, fleetNumber, destination, notInTraffic, vehicleId: id, stopName, nextStopTime, upcomingStops, speed, bearing: entity.vehicle.position.bearing, recordedAt: entity.vehicle.position.recordedAt, delaySec, routeHeading, busCompany, lang: LANG };
+
+          activeIds.add(id);
+
+          if (markers[id]) {
+            const el = markers[id].getElement();
+            animateMarkerTo(markers[id], [lng, lat]);
+            renderBusBadge(el, badgeText, color, entity.vehicle.position.bearing);
+          } else {
+            const el = document.createElement('div');
+            el.className = 'bus-badge';
+            renderBusBadge(el, badgeText, color, entity.vehicle.position.bearing);
+
+            markers[id] = new maplibregl.Marker({ element: el })
+              .setLngLat([lng, lat])
+              .addTo(map);
+            el.addEventListener('click', () => {
+              const clickedRoute = markerData[id]?.lineName || lineName;
+              if (selectedBusId !== id) followSelectedBus = false;
+              highlightRoute(clickedRoute);
+              renderBusDetails(id);
+            });
+          }
+          markers[id].getElement().classList.toggle('stale', getPositionReport(markerData[id].recordedAt).stale);
+          if (selectedBusId === id) renderBusDetails(id);
+        });
+
+        Object.keys(markers).forEach(id => {
+          if (!activeIds.has(id)) {
+            markers[id].remove();
+            delete markers[id];
+            delete markerData[id];
+            if (selectedBusId === id) {
+              selectedBusId = null;
+              followSelectedBus = false;
+              detailsEl.classList.remove('visible');
+            }
+          }
+        });
+
+        lastUpdatedAt = new Date();
+        feedFailures = 0;
+        updateConnState();
+        setStatus(staticLoaded ? 'activeBuses' : 'activeBusesLoading', activeIds.size);
+        renderLastUpdated();
+        updateRouteFilter();
+        applyFilters();
+      } catch (err) {
+        console.error(err);
+        feedFailures++;
+        updateConnState();
+        setStatus('errFeed');
+      } finally {
+        isUpdating = false;
+      }
+    }
+
+
+    // ---- Stop search ----
+    function normText(value) {
+      return String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+    function distanceMeters(lon1, lat1, lon2, lat2) {
+      const rad = Math.PI / 180;
+      const a = Math.sin((lat2 - lat1) * rad / 2) ** 2 +
+        Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin((lon2 - lon1) * rad / 2) ** 2;
+      return 6371000 * 2 * Math.asin(Math.sqrt(a));
+    }
+    function formatDistance(meters) {
+      return meters < 1000 ? `${Math.max(10, Math.round(meters / 10) * 10)} m` : `${(meters / 1000).toFixed(1)} km`;
+    }
+
+    let stopIndex = null;
+    function getStopIndex() {
+      if (!stopIndex || stopIndex.source !== stopsGeoJSON) {
+        stopIndex = { source: stopsGeoJSON, items: stopsGeoJSON.features.map(f => ({ f, key: normText(f.properties.name) })) };
+      }
+      return stopIndex.items;
+    }
+
+    let stopMatches = [];
+    let stopActive = -1;
+    function renderStopResults() {
+      const query = normText(stopSearchEl.value.trim());
+      if (!query) { stopResultsEl.hidden = true; return; }
+      const center = map.getCenter();
+      stopMatches = getStopIndex().filter(item => item.key.includes(query)).map(item => ({
+        f: item.f,
+        rank: item.key.startsWith(query) ? 0 : (item.key.includes(' ' + query) ? 1 : 2),
+        d: distanceMeters(center.lng, center.lat, item.f.geometry.coordinates[0], item.f.geometry.coordinates[1])
+      })).sort((a, b) => a.rank - b.rank || a.d - b.d).slice(0, 8);
+      stopActive = stopMatches.length ? 0 : -1;
+      stopResultsEl.innerHTML = stopMatches.length
+        ? stopMatches.map((m, i) => `<li data-i="${i}" class="${i === stopActive ? 'active' : ''}"><span>${escapeHTML(m.f.properties.name)}</span><small>${formatDistance(m.d)}</small></li>`).join('')
+        : `<li class="empty">${t('noStops')}</li>`;
+      stopResultsEl.hidden = false;
+    }
+    function chooseStop(i) {
+      const match = stopMatches[i];
+      if (!match) return;
+      stopSearchEl.value = match.f.properties.name;
+      stopResultsEl.hidden = true;
+      stopSearchEl.blur();
+      focusStop(match.f);
+    }
+    function setStopActive(i) {
+      stopActive = i;
+      [...stopResultsEl.querySelectorAll('li[data-i]')].forEach(li => li.classList.toggle('active', Number(li.dataset.i) === i));
+    }
+    stopSearchEl.addEventListener('input', renderStopResults);
+    stopSearchEl.addEventListener('focus', renderStopResults);
+    stopSearchEl.addEventListener('blur', () => { stopResultsEl.hidden = true; });
+    stopSearchEl.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { stopResultsEl.hidden = true; stopSearchEl.blur(); }
+      else if (e.key === 'Enter') { e.preventDefault(); chooseStop(Math.max(stopActive, 0)); }
+      else if (e.key === 'ArrowDown' && stopMatches.length) { e.preventDefault(); setStopActive((stopActive + 1) % stopMatches.length); }
+      else if (e.key === 'ArrowUp' && stopMatches.length) { e.preventDefault(); setStopActive((stopActive - 1 + stopMatches.length) % stopMatches.length); }
+    });
+    // mousedown (not click) so the input's blur does not hide the list first
+    stopResultsEl.addEventListener('mousedown', e => {
+      const li = e.target.closest('li[data-i]');
+      if (li) { e.preventDefault(); chooseStop(Number(li.dataset.i)); }
+    });
+
+    // ---- Near me ----
+    let nearbyState = 'ready';
+    let nearbyMode = 'nearby';
+    let nearbyStops = [];
+    let userMarker = null;
+    function renderNearby() {
+      if (nearbyEl.hidden) return;
+      if (nearbyMode === 'favorites') {
+        const body = favoriteStops.length ? favoriteStops.map((stop, i) => `
+          <div class="saved-stop-row">
+            <button type="button" class="stop-item saved-stop-open" data-favorite-index="${i}"><span>${escapeHTML(stop.name)}</span></button>
+            <button type="button" class="saved-stop-remove" data-favorite-index="${i}" aria-label="${t('removeSavedStop')}" title="${t('removeSavedStop')}">×</button>
+          </div>`).join('') : `<div>${t('noSavedStops')}</div>`;
+        nearbyContentEl.innerHTML = `<h3>${t('savedStops')}</h3>${body}`;
+        return;
+      }
+      let body;
+      if (nearbyState === 'locating') body = `<div>${t('locating')}</div>`;
+      else if (nearbyState === 'denied') body = `<div>${t('locDenied')}</div>`;
+      else if (nearbyState === 'unavailable') body = `<div>${t('locUnavailable')}</div>`;
+      else if (nearbyState === 'timeout') body = `<div>${t('locTimeout')}</div>`;
+      else if (nearbyState === 'unsupported') body = `<div>${t('locUnsupported')}</div>`;
+      else if (nearbyState === 'nostops') body = `<div>${t('stopsLoading')}</div>`;
+      else body = nearbyStops.map((s, i) => `<button type="button" class="stop-item" data-i="${i}"><span>${escapeHTML(s.f.properties.name)}</span><small>${formatDistance(s.d)}</small></button>`).join('');
+      nearbyContentEl.innerHTML = `<h3>${t('nearbyTitle')}</h3>${body}`;
+    }
+    function findNearMe() {
+      nearbyMode = 'nearby';
+      nearbyEl.hidden = false;
+      if (!navigator.geolocation) { nearbyState = 'unsupported'; renderNearby(); return; }
+      if (!stopsGeoJSON.features.length) { nearbyState = 'nostops'; renderNearby(); return; }
+      nearbyState = 'locating';
+      renderNearby();
+      navigator.geolocation.getCurrentPosition(pos => {
+        const lon = pos.coords.longitude, lat = pos.coords.latitude;
+        if (!userMarker) {
+          const dot = document.createElement('div');
+          dot.className = 'user-dot';
+          userMarker = new maplibregl.Marker({ element: dot });
+        }
+        userMarker.setLngLat([lon, lat]).addTo(map);
+        nearbyStops = stopsGeoJSON.features
+          .map(f => ({ f, d: distanceMeters(lon, lat, f.geometry.coordinates[0], f.geometry.coordinates[1]) }))
+          .sort((a, b) => a.d - b.d).slice(0, 5);
+        nearbyState = 'ready';
+        map.flyTo({ center: [lon, lat], zoom: 15, essential: true });
+        renderNearby();
+      }, err => {
+        console.warn('Geolocation failed:', err.code, err.message);
+        nearbyState = err.code === 1 ? 'denied' : err.code === 3 ? 'timeout' : 'unavailable'; // 1 = permission refused, 2 = unavailable, 3 = timeout
+        renderNearby();
+      }, { enableHighAccuracy: false, timeout: 20000, maximumAge: 60000 });
+    }
+    nearMeEl.addEventListener('click', findNearMe);
+    savedStopsEl.addEventListener('click', () => {
+      nearbyMode = 'favorites';
+      nearbyEl.hidden = false;
+      renderNearby();
+    });
+    nearbyCloseEl.addEventListener('click', () => { nearbyEl.hidden = true; });
+    nearbyContentEl.addEventListener('click', e => {
+      const removeButton = e.target.closest('button.saved-stop-remove');
+      if (removeButton) {
+        const index = Number(removeButton.dataset.favoriteIndex);
+        if (favoriteStops[index]) {
+          favoriteStops.splice(index, 1);
+          saveFavoriteStops();
+          renderNearby();
+          refreshOpenStop();
+        }
+        return;
+      }
+      const savedButton = e.target.closest('button.saved-stop-open');
+      if (savedButton) {
+        const stop = favoriteStops[Number(savedButton.dataset.favoriteIndex)];
+        if (stop) {
+          nearbyEl.hidden = true;
+          focusStop({
+            properties: { name: stop.name, quays: stop.quays.join(',') },
+            geometry: { type: 'Point', coordinates: stop.coordinates }
+          });
+        }
+        return;
+      }
+      const item = e.target.closest('button.stop-item');
+      if (item && nearbyStops[Number(item.dataset.i)]) focusStop(nearbyStops[Number(item.dataset.i)].f);
+    });
+
+    // ---- Language switch ----
+    function applyLanguage() {
+      document.documentElement.lang = LANG;
+      document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+      document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
+      themeToggleEl.textContent = darkMap ? t('lightMap') : t('darkMap');
+      langToggleEl.textContent = LANG === 'sv' ? 'English' : 'Svenska';
+      setStatus(statusState[0], ...statusState[1]);
+      renderLastUpdated();
+      routeOptionsKey = '';
+      updateRouteFilter();
+      Object.keys(markers).forEach(id => {
+        const info = markerData[id];
+        if (info) renderBusBadge(markers[id].getElement(), badgeLabel(info.lineName, info.notInTraffic), getBusColor(info.lineName, info.notInTraffic), info.bearing);
+      });
+      if (selectedBusId) renderBusDetails(selectedBusId);
+      refreshOpenStop();
+      renderNearby();
+    }
+    langToggleEl.addEventListener('click', () => {
+      LANG = LANG === 'sv' ? 'en' : 'sv';
+      try { localStorage.setItem('lang', LANG); } catch (e) { /* storage blocked */ }
+      applyLanguage();
+      updateBuses(); // rebuild the bus popups in the new language
+    });
+    // ---- Connection dot ----
+    const statusDotEl = document.getElementById('status-dot');
+    function updateConnState() {
+      let state = 'loading';
+      if (feedFailures > 0) state = 'error';
+      else if (lastUpdatedAt) state = Date.now() - lastUpdatedAt.getTime() > Math.max(30000, pollIntervalMs * 4) ? 'old' : 'ok';
+      if (state === connState) return;
+      connState = state;
+      statusDotEl.dataset.state = state;
+      statusDotEl.title = state === 'error' ? t('errFeed') : state === 'old' ? t('dataOld') : '';
+      renderLastUpdated();
+    }
+    setInterval(() => { if (!document.hidden) updateConnState(); }, 2000);
+    window.addEventListener('online', () => updateBuses());
+
+    // ---- Menu ----
+    const menuToggleEl = document.getElementById('menu-toggle');
+    const menuPanelEl = document.getElementById('menu-panel');
+    function positionMenu() {
+      const r = menuToggleEl.getBoundingClientRect();
+      menuPanelEl.style.top = `${Math.round(r.bottom + 6)}px`;
+      menuPanelEl.style.maxHeight = `calc(100dvh - ${Math.round(r.bottom + 16)}px)`;
+      if (window.matchMedia('(max-width: 600px)').matches) {
+        Object.assign(menuPanelEl.style, { left: '10px', right: '10px', width: 'auto' });
+      } else {
+        const width = 250;
+        Object.assign(menuPanelEl.style, { width: `${width}px`, right: 'auto', left: `${Math.max(10, Math.min(r.left, window.innerWidth - width - 10))}px` });
+      }
+    }
+    function setMenuOpen(open) {
+      menuPanelEl.hidden = !open;
+      menuToggleEl.setAttribute('aria-expanded', String(open));
+      mapControlsEl.classList.toggle('menu-open', open);
+      if (open) positionMenu();
+    }
+    menuToggleEl.addEventListener('click', e => { e.stopPropagation(); setMenuOpen(menuPanelEl.hidden); });
+    document.addEventListener('click', e => { if (!menuPanelEl.hidden && !menuPanelEl.contains(e.target)) setMenuOpen(false); });
+    window.addEventListener('resize', () => { if (!menuPanelEl.hidden) positionMenu(); });
+    [nearMeEl, savedStopsEl].forEach(el => el.addEventListener('click', () => setMenuOpen(false)));
+
+    // ---- About box and small message ----
+    const aboutEl = document.getElementById('about');
+    const toastEl = document.getElementById('toast');
+    function setAboutOpen(open) {
+      aboutEl.hidden = !open;
+      if (open) aboutEl.querySelector('[data-about-close]').focus(); else menuToggleEl.focus();
+    }
+    document.getElementById('about-btn').addEventListener('click', () => { setMenuOpen(false); setAboutOpen(true); });
+    aboutEl.addEventListener('click', e => { if (e.target === aboutEl || e.target.closest('[data-about-close]')) setAboutOpen(false); });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      if (!aboutEl.hidden) setAboutOpen(false); else if (!menuPanelEl.hidden) { setMenuOpen(false); menuToggleEl.focus(); }
+    });
+    let toastTimer = null;
+    function showToast(text) {
+      toastEl.textContent = text;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2500);
+    }
+
+    // ---- Shareable link: the address bar always describes what you are looking at ----
+    function syncHash() {
+      try {
+        const params = new URLSearchParams();
+        if (selectedRoute !== 'all') params.set('line', selectedRoute);
+        const c = map.getCenter();
+        params.set('lat', c.lat.toFixed(4));
+        params.set('lng', c.lng.toFixed(4));
+        params.set('z', map.getZoom().toFixed(2));
+        history.replaceState(null, '', '#' + params.toString());
+      } catch (e) { /* address bar not available */ }
+    }
+    map.on('moveend', syncHash);
+    routeFilterEl.addEventListener('change', syncHash);
+    clearRouteEl.addEventListener('click', syncHash);
+    document.getElementById('copy-link').addEventListener('click', () => {
+      setMenuOpen(false);
+      syncHash();
+      const url = location.href;
+      (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject())
+        .then(() => showToast(t('linkCopied')), () => window.prompt(t('copyLink'), url));
+    });
+
+    applyLanguage();
+
+    updateBuses();
+    // Poll interval comes from the server (.env SIRI_CACHE_SECONDS) so page and cache always match
+    function schedulePoll() {
+      setTimeout(() => { if (!document.hidden) updateBuses(); schedulePoll(); }, pollIntervalMs);
+    }
+    fetch('/api/config').then(r => r.json()).then(c => {
+      if (c.pollMs >= 1000) pollIntervalMs = c.pollMs;
+      if (c.etPollMs >= 5000) etPollMs = c.etPollMs;
+    }).catch(() => {}).finally(() => { schedulePoll(); scheduleEtPoll(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) updateBuses(); });
+    loadStaticData().then(ok => {
+      if (!ok) return;
+      updateBuses();
+      loadEstimated();
+    });
+    function scheduleEtPoll() {
+      setTimeout(() => { if (!document.hidden && netexLoaded) loadEstimated(); scheduleEtPoll(); }, etPollMs);
+    }
+    loadFleetOperators().then(() => {
+      updateBuses();
+    });
+  </script>
+</body>
+</html>
