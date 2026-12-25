@@ -6,6 +6,14 @@
   <title>Örebro Live Bus Map</title>
   <meta name="description" content="Live map of the buses in Örebro län: positions, delays, next stops and departures." />
   <meta name="theme-color" content="#1f6feb" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Örebro Bus" />
+  <link rel="preconnect" href="https://unpkg.com" crossorigin />
+  <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
+  <link rel="preload" href="/api/static-data" as="fetch" crossorigin="anonymous" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f6feb'/%3E%3Crect x='6' y='7' width='20' height='15' rx='3' fill='%23fff'/%3E%3Crect x='9' y='10' width='14' height='5' rx='1' fill='%231f6feb'/%3E%3Ccircle cx='11' cy='25' r='2.2' fill='%23fff'/%3E%3Ccircle cx='21' cy='25' r='2.2' fill='%23fff'/%3E%3C/svg%3E" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <style>
@@ -174,7 +182,14 @@
     .status-dot[data-state="old"] { background: #f59e0b; }
     .status-dot[data-state="error"] { background: #ef4444; }
     .menu-panel { position: fixed; z-index: 1200; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 6px; overflow-y: auto; background: #fff; color: #222; border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.28); }
-    .menu-panel[hidden] { display: none; }
+    .menu-panel[hidden], .menu-panel [hidden] { display: none !important; }
+    .menu-panel.lines-panel { overflow: hidden; }
+    .map-controls .lines-panel input[type="search"] { flex: none; width: 100%; min-height: 40px; box-sizing: border-box; margin: 0 0 4px; box-shadow: none; border: 1px solid #d1d5db; background: #fff; color: #222; }
+    .map-controls .lines-panel .lines-clear { justify-content: center; border: 1px solid #d1d5db; margin-bottom: 4px; min-height: 36px; }
+    .lines-hint { padding: 0 4px 6px; font-size: 12px; color: #6b7280; }
+    .lines-list { flex: 1 1 auto; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+    .line-chip { display: inline-block; min-width: 34px; padding: 2px 7px; border-radius: 999px; color: #fff; font-size: 12px; font-weight: 700; text-align: center; text-shadow: 0 1px 2px rgba(0,0,0,0.45); }
+    .lines-empty { padding: 10px; font-size: 13px; color: #6b7280; }
     .map-controls.menu-open { z-index: 1200; } /* keep the open menu above the other panels */
     .map-controls .menu-panel button, .map-controls .menu-panel label { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 10px; border-radius: 8px; background: transparent; box-shadow: none; text-align: left; font-size: 14px; cursor: pointer; }
     .map-controls .menu-panel button:hover, .map-controls .menu-panel label:hover { background: #f3f4f6; }
@@ -195,6 +210,9 @@
     body.dark-ui .map-controls .menu-panel button, body.dark-ui .map-controls .menu-panel label { background: transparent; }
     body.dark-ui .map-controls .menu-panel button:hover, body.dark-ui .map-controls .menu-panel label:hover { background: #374151; }
     body.dark-ui .menu-sep { background: #374151; }
+    body.dark-ui .map-controls .lines-panel input[type="search"] { background: #111827; color: #f9fafb; border-color: #4b5563; }
+    body.dark-ui .map-controls .lines-panel .lines-clear { border-color: #4b5563; }
+    body.dark-ui .lines-hint, body.dark-ui .lines-empty { color: #9ca3af; }
     body.dark-ui .about-card a { color: #93c5fd; }
     body.dark-ui .toast { background: #f9fafb; color: #111827; }
   </style>
@@ -212,7 +230,13 @@
       <input id="stop-search" type="search" data-i18n-placeholder="searchStops" autocomplete="off" aria-label="Search stops">
       <ul id="stop-results" class="stop-results" hidden></ul>
     </div>
-    <select id="route-filter" aria-label="Filter by route"><option value="all"></option></select>
+    <button id="lines-btn" type="button" aria-expanded="false" aria-controls="lines-panel"><span id="lines-btn-label"></span> &#9662;</button>
+    <div id="lines-panel" class="menu-panel lines-panel" hidden>
+      <input id="lines-search" type="search" data-i18n-placeholder="filterLines" autocomplete="off" aria-label="Filter lines">
+      <div class="lines-hint" data-i18n="linesHint"></div>
+      <button id="lines-clear" class="lines-clear" type="button" data-i18n="clearSelection"></button>
+      <ul id="lines-list" class="lines-list"></ul>
+    </div>
     <button id="clear-route" type="button" hidden data-i18n="clearRoute"></button>
     <button id="menu-toggle" type="button" aria-expanded="false" aria-controls="menu-panel">&#9776; <span data-i18n="menu"></span></button>
     <div id="menu-panel" class="menu-panel" hidden>
@@ -225,6 +249,7 @@
       <button id="theme-toggle" type="button"></button>
       <button id="lang-toggle" type="button"></button>
       <button id="copy-link" type="button" data-i18n="copyLink"></button>
+      <button id="install-app" type="button" hidden data-i18n="installApp"></button>
       <button id="about-btn" type="button" data-i18n="about"></button>
     </div>
   </div>
@@ -244,6 +269,8 @@
       <p data-i18n="aboutIntro"></p>
       <p data-i18n="aboutData"></p>
       <p data-i18n="aboutDelays"></p>
+      <p data-i18n="aboutColours"></p>
+      <p data-i18n="aboutInstall"></p>
       <p data-i18n="aboutUnofficial"></p>
       <p data-i18n="aboutPrivacy"></p>
       <p><span data-i18n="aboutMap"></span><br>
@@ -292,7 +319,11 @@
         aboutDelays: 'Delays are worked out by comparing the expected time in SIRI with the timetable. Buses that are not in service are hidden unless you tick "Show inactive".',
         aboutUnofficial: 'This is an independent hobby project. It is not run or endorsed by Länstrafiken Örebro, Samtrafiken or Trafiklab. Always check official sources when you plan a trip.',
         aboutPrivacy: 'Your location is only used in your browser to find stops near you and is never sent to the server. Saved stops are stored on your device.',
-        aboutMap: 'Map © OpenStreetMap contributors, served by OpenFreeMap.'
+        aboutMap: 'Map © OpenStreetMap contributors, served by OpenFreeMap.',
+        filterLines: 'Find a line…', linesHint: 'Tick the lines you want to see. Nothing ticked = all lines.', clearSelection: 'Clear selection',
+        linesShort: 'Lines {0}', nLines: '{0} lines', noLinesFound: 'No matching lines', installApp: 'Install app',
+        aboutColours: 'The ring around a bus shows its delay: green = on time (less than 2 min late), orange = 2–5 min late, red = more than 5 min late, blue = early, white = no delay data. A dashed ring means the position report is old.',
+        aboutInstall: 'You can install this map on your phone: in Chrome use ☰ Menu → Install app, on iPhone use Share → Add to Home Screen.'
       },
       sv: {
         loading: 'Laddar bussar...', lastUpdate: 'Senast uppdaterad', searchBuses: 'Sök linje, buss-ID, hållplats eller destination',
@@ -322,7 +353,11 @@
         aboutDelays: 'Förseningar räknas ut genom att jämföra förväntad tid i SIRI med tidtabellen. Bussar som inte är i trafik visas bara om du bockar i "Visa ej i trafik".',
         aboutUnofficial: 'Det här är ett oberoende hobbyprojekt. Det drivs inte av och stöds inte av Länstrafiken Örebro, Samtrafiken eller Trafiklab. Kontrollera alltid officiella källor när du planerar en resa.',
         aboutPrivacy: 'Din plats används bara i din webbläsare för att hitta hållplatser nära dig och skickas aldrig till servern. Sparade hållplatser lagras på din enhet.',
-        aboutMap: 'Karta © OpenStreetMap-bidragsgivare, via OpenFreeMap.'
+        aboutMap: 'Karta © OpenStreetMap-bidragsgivare, via OpenFreeMap.',
+        filterLines: 'Hitta en linje…', linesHint: 'Bocka i de linjer du vill se. Ingen ibockad = alla linjer.', clearSelection: 'Rensa val',
+        linesShort: 'Linje {0}', nLines: '{0} linjer', noLinesFound: 'Inga linjer hittades', installApp: 'Installera appen',
+        aboutColours: 'Ringen runt en buss visar förseningen: grön = i tid (mindre än 2 min sen), orange = 2–5 min sen, röd = mer än 5 min sen, blå = före tiden, vit = ingen förseningsdata. Streckad ring betyder att positionen är gammal.',
+        aboutInstall: 'Du kan lägga kartan som app på mobilen: i Chrome via ☰ Meny → Installera appen, på iPhone via Dela → Lägg till på hemskärmen.'
       }
     };
     let LANG = (() => {
@@ -346,7 +381,8 @@
         Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && z >= 0 && z <= 22;
       return ok ? { center: [lng, lat], zoom: z } : null;
     })();
-    let pendingStartLine = hashParams.get('line');
+    let pendingStartLines = (hashParams.get('line') || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 60);
+    let currentRoutes = [];
 
     const map = new maplibregl.Map({
       container: 'map',
@@ -387,7 +423,12 @@
     const detailsContentEl = document.getElementById('bus-details-content');
     const detailsCloseEl = document.getElementById('bus-details-close');
     const searchEl = document.getElementById('bus-search');
-    const routeFilterEl = document.getElementById('route-filter');
+    const linesBtnEl = document.getElementById('lines-btn');
+    const linesBtnLabelEl = document.getElementById('lines-btn-label');
+    const linesPanelEl = document.getElementById('lines-panel');
+    const linesSearchEl = document.getElementById('lines-search');
+    const linesListEl = document.getElementById('lines-list');
+    const linesClearEl = document.getElementById('lines-clear');
     const inactiveToggleEl = document.getElementById('inactive-toggle');
     const themeToggleEl = document.getElementById('theme-toggle');
     const stopsToggleEl = document.getElementById('stops-toggle');
@@ -414,7 +455,7 @@
       lastUpdatedEl.textContent = `${t('lastUpdate')}: ${time}` + (connState === 'old' ? ` · ${t('dataOld')}` : '');
     }
     let searchTerm = '';
-    let selectedRoute = 'all';
+    const selectedRoutes = new Set(); // empty = all lines
     let highlightedRoute = 'all';
     let showInactive = false; // grey "not in service" buses are hidden until you tick the box
     let darkMap = false;
@@ -584,7 +625,7 @@
         if (!info) return;
         const text = `${info.lineName} ${info.operatorName} ${info.fleetNumber} ${info.vehicleId} ${info.destination} ${info.stopName}`.toLowerCase();
         const visibleNow = (!searchTerm || text.includes(searchTerm)) &&
-          (selectedRoute === 'all' || info.lineName === selectedRoute) &&
+          (selectedRoutes.size === 0 || selectedRoutes.has(info.lineName)) &&
           (showInactive || !info.notInTraffic);
         markers[id].getElement().style.display = visibleNow ? '' : 'none';
         if (visibleNow) visible++;
@@ -597,39 +638,87 @@
       const staticRoutes = Object.values(routesMap).map(x => x.shortName);
       const routes = [...new Set([...liveRoutes, ...staticRoutes].filter(x => x && x !== '?'))]
         .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-      const oldValue = routeFilterEl.value;
       const routeKey = routes.join('|');
-      if (routeKey === routeOptionsKey) return;
-      routeOptionsKey = routeKey;
-      routeFilterEl.innerHTML = `<option value="all">${t('allRoutes')}</option>`;
-      routes.forEach(route => {
-        const option = document.createElement('option');
-        option.value = route;
-        option.textContent = t('route', route);
-        routeFilterEl.appendChild(option);
-      });
-      routeFilterEl.value = routes.includes(oldValue) ? oldValue : 'all';
-      if (pendingStartLine && routes.includes(pendingStartLine)) {
-        routeFilterEl.value = selectedRoute = highlightedRoute = pendingStartLine;
-        pendingStartLine = null;
+      if (routeKey !== routeOptionsKey) {
+        routeOptionsKey = routeKey;
+        currentRoutes = routes;
+        renderLinesList();
+      }
+      // Lines from a shared link: apply them once all of them are known (or the full list is loaded)
+      if (pendingStartLines.length && (staticLoaded || pendingStartLines.every(r => routes.includes(r)))) {
+        pendingStartLines.filter(r => routes.includes(r)).forEach(r => selectedRoutes.add(r));
+        pendingStartLines = [];
+        highlightedRoute = 'all';
+        syncLinesChecks();
         applyFilters();
       }
+      updateLinesButton();
       updateRouteHighlight();
     }
 
+    function sortedSelectedRoutes() {
+      return [...selectedRoutes].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    }
+
+    function updateLinesButton() {
+      const n = selectedRoutes.size;
+      linesBtnLabelEl.textContent = n === 0 ? t('allRoutes') : n <= 3 ? t('linesShort', sortedSelectedRoutes().join(', ')) : t('nLines', n);
+    }
+
+    function renderLinesList() {
+      const filter = linesSearchEl.value.trim().toLowerCase();
+      const shown = currentRoutes.filter(r => !filter || r.toLowerCase().includes(filter));
+      if (!shown.length) {
+        const empty = document.createElement('li');
+        empty.className = 'lines-empty';
+        empty.textContent = t('noLinesFound');
+        linesListEl.replaceChildren(empty);
+        return;
+      }
+      linesListEl.replaceChildren(...shown.map(route => {
+        const li = document.createElement('li');
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.value = route;
+        box.checked = selectedRoutes.has(route);
+        const chip = document.createElement('span');
+        chip.className = 'line-chip';
+        chip.style.background = getBusColor(route, false);
+        chip.textContent = route;
+        const name = document.createElement('span');
+        name.textContent = t('route', route);
+        label.append(box, chip, name);
+        li.append(label);
+        return li;
+      }));
+    }
+
+    function syncLinesChecks() {
+      linesListEl.querySelectorAll('input[type="checkbox"]').forEach(box => { box.checked = selectedRoutes.has(box.value); });
+    }
+
+    function onLinesChanged() {
+      updateLinesButton();
+      applyFilters();
+      updateRouteHighlight();
+      syncHash();
+    }
+
     function updateRouteHighlight() {
-      clearRouteEl.hidden = (highlightedRoute !== 'all' ? highlightedRoute : selectedRoute) === 'all';
+      // Draw every ticked line, plus the line of the bus you clicked
+      const names = new Set(selectedRoutes);
+      if (highlightedRoute !== 'all') names.add(highlightedRoute);
+      clearRouteEl.hidden = names.size === 0;
       const source = map.getSource('selected-route');
       if (!source) return;
-      if (map.getLayer('selected-route-line')) {
-        const routeToHighlight = highlightedRoute !== 'all' ? highlightedRoute : selectedRoute;
-        map.setPaintProperty('selected-route-line', 'line-color', getBusColor(routeToHighlight, false));
-      }
-      const routeToHighlight = highlightedRoute !== 'all' ? highlightedRoute : selectedRoute;
-      const points = routeToHighlight !== 'all' ? routeShapesMap[routeToHighlight] : null;
       source.setData({
         type: 'FeatureCollection',
-        features: points ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: points } }] : []
+        features: [...names].filter(name => routeShapesMap[name]).map(name => ({
+          type: 'Feature',
+          properties: { color: getBusColor(name, false) },
+          geometry: { type: 'LineString', coordinates: routeShapesMap[name] }
+        }))
       });
     }
 
@@ -821,7 +910,7 @@
         map.addSource('selected-route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       }
       if (!map.getLayer('selected-route-line')) {
-        map.addLayer({ id: 'selected-route-line', type: 'line', source: 'selected-route', paint: { 'line-color': getBusColor(highlightedRoute !== 'all' ? highlightedRoute : selectedRoute, false), 'line-width': 5, 'line-opacity': 0.8 } });
+        map.addLayer({ id: 'selected-route-line', type: 'line', source: 'selected-route', paint: { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.8 } });
       }
       updateRouteHighlight();
       ensureStopLayers();
@@ -835,12 +924,21 @@
     });
 
     searchEl.addEventListener('input', () => { searchTerm = searchEl.value.trim().toLowerCase(); applyFilters(); });
-    routeFilterEl.addEventListener('change', () => { selectedRoute = routeFilterEl.value; highlightedRoute = selectedRoute; applyFilters(); updateRouteHighlight(); });
+    linesListEl.addEventListener('change', e => {
+      const box = e.target;
+      if (!box.matches('input[type="checkbox"]')) return;
+      if (box.checked) selectedRoutes.add(box.value); else selectedRoutes.delete(box.value);
+      highlightedRoute = 'all';
+      onLinesChanged();
+    });
+    linesSearchEl.addEventListener('input', renderLinesList);
+    linesClearEl.addEventListener('click', () => { selectedRoutes.clear(); highlightedRoute = 'all'; syncLinesChecks(); onLinesChanged(); });
     inactiveToggleEl.addEventListener('change', () => { showInactive = inactiveToggleEl.checked; applyFilters(); });
     function clearRoute() {
       highlightedRoute = 'all';
-      selectedRoute = 'all';
-      routeFilterEl.value = 'all';
+      selectedRoutes.clear();
+      syncLinesChecks();
+      updateLinesButton();
       applyFilters();
       updateRouteHighlight();
     }
@@ -903,7 +1001,7 @@
       netexLoaded = true;
       updateRouteHighlight();
       updateRouteFilter(); // applies the line from a shared link, if any
-      pendingStartLine = null;
+      pendingStartLines = [];
       if (map.isStyleLoaded()) ensureStopLayers(); else map.once('idle', ensureStopLayers);
     }
 
@@ -1017,6 +1115,16 @@
         return '#0a70bd';
       }
       return '#757575';
+    }
+
+    // Ring colour around a bus: green on time, orange 2-5 min late, red over 5 min late, blue early, white = unknown
+    function delayRingColor(info) {
+      if (!info || info.notInTraffic || typeof info.delaySec !== 'number' || Number.isNaN(info.delaySec)) return '';
+      const d = info.delaySec;
+      if (d >= 300) return '#ef4444';
+      if (d >= 120) return '#f59e0b';
+      if (d <= -60) return '#3b82f6';
+      return '#22c55e';
     }
 
     function formatDelay(delaySec, notInTraffic) {
@@ -1227,6 +1335,7 @@
             });
           }
           markers[id].getElement().classList.toggle('stale', getPositionReport(markerData[id].recordedAt).stale);
+          markers[id].getElement().style.borderColor = delayRingColor(markerData[id]);
           if (selectedBusId === id) renderBusDetails(id);
         });
 
@@ -1458,26 +1567,42 @@
     // ---- Menu ----
     const menuToggleEl = document.getElementById('menu-toggle');
     const menuPanelEl = document.getElementById('menu-panel');
-    function positionMenu() {
-      const r = menuToggleEl.getBoundingClientRect();
-      menuPanelEl.style.top = `${Math.round(r.bottom + 6)}px`;
-      menuPanelEl.style.maxHeight = `calc(100dvh - ${Math.round(r.bottom + 16)}px)`;
+    function positionPanel(panelEl, btnEl, width) {
+      const r = btnEl.getBoundingClientRect();
+      panelEl.style.top = `${Math.round(r.bottom + 6)}px`;
+      panelEl.style.maxHeight = `calc(100dvh - ${Math.round(r.bottom + 16)}px)`;
       if (window.matchMedia('(max-width: 600px)').matches) {
-        Object.assign(menuPanelEl.style, { left: '10px', right: '10px', width: 'auto' });
+        Object.assign(panelEl.style, { left: '10px', right: '10px', width: 'auto' });
       } else {
-        const width = 250;
-        Object.assign(menuPanelEl.style, { width: `${width}px`, right: 'auto', left: `${Math.max(10, Math.min(r.left, window.innerWidth - width - 10))}px` });
+        Object.assign(panelEl.style, { width: `${width}px`, right: 'auto', left: `${Math.max(10, Math.min(r.left, window.innerWidth - width - 10))}px` });
       }
     }
+    function updateControlsOverlay() { mapControlsEl.classList.toggle('menu-open', !menuPanelEl.hidden || !linesPanelEl.hidden); }
     function setMenuOpen(open) {
+      if (open) setLinesOpen(false);
       menuPanelEl.hidden = !open;
       menuToggleEl.setAttribute('aria-expanded', String(open));
-      mapControlsEl.classList.toggle('menu-open', open);
-      if (open) positionMenu();
+      if (open) positionPanel(menuPanelEl, menuToggleEl, 250);
+      updateControlsOverlay();
+    }
+    function setLinesOpen(open) {
+      if (open) setMenuOpen(false);
+      linesPanelEl.hidden = !open;
+      linesBtnEl.setAttribute('aria-expanded', String(open));
+      if (open) positionPanel(linesPanelEl, linesBtnEl, 280);
+      updateControlsOverlay();
+    }
+    function repositionPanels() {
+      if (!menuPanelEl.hidden) positionPanel(menuPanelEl, menuToggleEl, 250);
+      if (!linesPanelEl.hidden) positionPanel(linesPanelEl, linesBtnEl, 280);
     }
     menuToggleEl.addEventListener('click', e => { e.stopPropagation(); setMenuOpen(menuPanelEl.hidden); });
-    document.addEventListener('click', e => { if (!menuPanelEl.hidden && !menuPanelEl.contains(e.target)) setMenuOpen(false); });
-    window.addEventListener('resize', () => { if (!menuPanelEl.hidden) positionMenu(); });
+    linesBtnEl.addEventListener('click', e => { e.stopPropagation(); setLinesOpen(linesPanelEl.hidden); });
+    document.addEventListener('click', e => {
+      if (!menuPanelEl.hidden && !menuPanelEl.contains(e.target)) setMenuOpen(false);
+      if (!linesPanelEl.hidden && !linesPanelEl.contains(e.target)) setLinesOpen(false);
+    });
+    window.addEventListener('resize', repositionPanels);
     [nearMeEl, savedStopsEl].forEach(el => el.addEventListener('click', () => setMenuOpen(false)));
 
     // ---- About box and small message ----
@@ -1491,7 +1616,9 @@
     aboutEl.addEventListener('click', e => { if (e.target === aboutEl || e.target.closest('[data-about-close]')) setAboutOpen(false); });
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
-      if (!aboutEl.hidden) setAboutOpen(false); else if (!menuPanelEl.hidden) { setMenuOpen(false); menuToggleEl.focus(); }
+      if (!aboutEl.hidden) setAboutOpen(false);
+      else if (!menuPanelEl.hidden) { setMenuOpen(false); menuToggleEl.focus(); }
+      else if (!linesPanelEl.hidden) { setLinesOpen(false); linesBtnEl.focus(); }
     });
     let toastTimer = null;
     function showToast(text) {
@@ -1505,7 +1632,7 @@
     function syncHash() {
       try {
         const params = new URLSearchParams();
-        if (selectedRoute !== 'all') params.set('line', selectedRoute);
+        if (selectedRoutes.size) params.set('line', sortedSelectedRoutes().join(','));
         const c = map.getCenter();
         params.set('lat', c.lat.toFixed(4));
         params.set('lng', c.lng.toFixed(4));
@@ -1514,7 +1641,6 @@
       } catch (e) { /* address bar not available */ }
     }
     map.on('moveend', syncHash);
-    routeFilterEl.addEventListener('change', syncHash);
     clearRouteEl.addEventListener('click', syncHash);
     document.getElementById('copy-link').addEventListener('click', () => {
       setMenuOpen(false);
@@ -1547,6 +1673,23 @@
     loadFleetOperators().then(() => {
       updateBuses();
     });
+
+    // ---- Install as an app ----
+    const installEl = document.getElementById('install-app');
+    let installEvent = null;
+    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; installEl.hidden = false; });
+    window.addEventListener('appinstalled', () => { installEvent = null; installEl.hidden = true; });
+    installEl.addEventListener('click', async () => {
+      setMenuOpen(false);
+      if (!installEvent) return;
+      installEvent.prompt();
+      try { await installEvent.userChoice; } catch (e) { /* dismissed */ }
+      installEvent = null;
+      installEl.hidden = true;
+    });
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+    }
   </script>
 </body>
 </html>
