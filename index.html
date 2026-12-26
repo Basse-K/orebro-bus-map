@@ -580,8 +580,8 @@
         ${upcomingStops.length > 1 ? `<section class="bus-details-stops"><h4>${t('upcomingStops')}</h4><ol>${upcomingStops.slice(1).map(stop => {
           const time = Number.isFinite(stop.expectedTime) ? new Date(stop.expectedTime).toLocaleTimeString(LANG === 'sv' ? 'sv-SE' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }) : '—';
           const delay = formatUpcomingStopDelay(stop.delaySec, stop.cancelled);
-          const meta = delay;
-          return `<li class="${stop.cancelled ? 'cancelled' : ''}"><span class="bus-details-stop-name">${escapeHTML(stop.name)}</span><span class="bus-details-stop-meta">${time}${meta ? `<small class="${delayClass(stop.delaySec, stop.cancelled)}">${escapeHTML(meta)}</small>` : ''}</span></li>`;
+          const meta = delay && stop.estimated ? `~${delay}` : delay;
+          return `<li class="${stop.cancelled ? 'cancelled' : ''}"><span class="bus-details-stop-name">${escapeHTML(stop.name)}</span><span class="bus-details-stop-meta">${stop.estimated ? '~' : ''}${time}${meta ? `<small class="${delayClass(stop.delaySec, stop.cancelled)}">${escapeHTML(meta)}</small>` : ''}</span></li>`;
         }).join('')}</ol></section>` : ''}
         <div class="bus-details-row"><b>${t('speed')}</b><span>${info.speed == null ? '—' : `${Math.round(info.speed)} km/h`}</span></div>
         <div class="bus-details-row"><b>${t('status')}</b><span class="${info.notInTraffic ? '' : delayClass(info.delaySec)}">${escapeHTML(formatDelay(info.delaySec, info.notInTraffic))}</span></div>
@@ -1205,6 +1205,8 @@
           delete upcomingStopsByJourney[code];
           const perCall = {};
           const upcomingStops = [];
+          let prevExpected = -Infinity;
+          let prevDelay = null;
           calls.forEach(c => {
             const quay = normalizeNetexId(netexText(c, 'StopPointRef'));
             let d = null;
@@ -1214,11 +1216,21 @@
               if (Number.isFinite(a) && Number.isFinite(x)) { d = Math.round((x - a) / 1000); break; }
             }
             const cancelled = netexText(c, 'Cancellation') === 'true';
-            if (quay) perCall[quay] = { delaySec: d, cancelled };
+            let expected = Date.parse(netexText(c, 'ExpectedArrivalTime') || netexText(c, 'ExpectedDepartureTime'));
+            // The feed sometimes repeats the timetable time for a later stop (no prediction), which would put
+            // the bus there BEFORE the stops ahead of it. Then estimate it from the delay of the stop before.
+            let estimated = false;
+            const aimedTime = Date.parse(netexText(c, 'AimedArrivalTime') || netexText(c, 'AimedDepartureTime'));
+            if (!cancelled && Number.isFinite(expected) && expected < prevExpected - 30000 && prevDelay !== null && Number.isFinite(aimedTime)) {
+              expected = aimedTime + prevDelay * 1000;
+              d = prevDelay;
+              estimated = true;
+            }
+            if (!cancelled && Number.isFinite(expected)) { prevExpected = expected; if (d !== null) prevDelay = d; }
+            if (quay) perCall[quay] = { delaySec: d, cancelled, estimated };
             const name = quayNames[quay];
             if (name) {
-              const expected = Date.parse(netexText(c, 'ExpectedArrivalTime') || netexText(c, 'ExpectedDepartureTime'));
-              upcomingStops.push({ name, expectedTime: Number.isFinite(expected) ? expected : null, delaySec: d, cancelled });
+              upcomingStops.push({ name, expectedTime: Number.isFinite(expected) ? expected : null, delaySec: d, cancelled, estimated });
             }
           });
           callDelays[code] = perCall;
