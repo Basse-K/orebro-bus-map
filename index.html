@@ -76,6 +76,10 @@
     .bus-details-row { display: flex; justify-content: space-between; gap: 12px; margin: 5px 0; font-size: 13px; }
     .bus-details-row b { color: #555; }
     .bus-details-row.stale span { color: #b45309; font-weight: 600; }
+    .bus-details .delay-ok { color: #15803d; font-weight: 600; }
+    .bus-details .delay-late { color: #b45309; font-weight: 600; }
+    .bus-details .delay-verylate { color: #b91c1c; font-weight: 600; }
+    .bus-details .delay-early { color: #1d4ed8; font-weight: 600; }
     .bus-details-stops { margin: 8px 0; padding-top: 7px; border-top: 1px solid #e5e7eb; }
     .bus-details-stops h4 { margin: 0 0 4px; font-size: 13px; }
     .bus-details-stops ol { margin: 0; padding: 0; list-style: none; }
@@ -101,6 +105,10 @@
     body.dark-ui .bus-details-stops li { border-color: #374151; }
     body.dark-ui .bus-details-stops small { color: #cbd5e1; }
     body.dark-ui .bus-details-row.stale span { color: #fbbf24; }
+    body.dark-ui .bus-details .delay-ok { color: #4ade80; }
+    body.dark-ui .bus-details .delay-late { color: #fbbf24; }
+    body.dark-ui .bus-details .delay-verylate { color: #f87171; }
+    body.dark-ui .bus-details .delay-early { color: #93c5fd; }
     body.dark-ui .map-controls input::placeholder { color: #9ca3af; }
     body.dark-ui .maplibregl-popup-content { background: #1f2937; color: #f9fafb; }
     body.dark-ui .maplibregl-popup-tip { border-top-color: #1f2937; border-bottom-color: #1f2937; }
@@ -322,7 +330,7 @@
         aboutMap: 'Map © OpenStreetMap contributors, served by OpenFreeMap.',
         filterLines: 'Find a line…', linesHint: 'Tick the lines you want to see. Nothing ticked = all lines.', clearSelection: 'Clear selection',
         linesShort: 'Lines {0}', nLines: '{0} lines', noLinesFound: 'No matching lines', installApp: 'Install app',
-        aboutColours: 'The ring around a bus shows its delay: green = on time (less than 2 min late), orange = 2–5 min late, red = more than 5 min late, blue = early, white = no delay data. A dashed ring means the position report is old.',
+        aboutColours: 'In the bus panel the delay is coloured: green = on time (less than 2 min late), orange = 2–5 min late, red = more than 5 min late, blue = early. A dashed ring around a bus means its position report is old.',
         aboutInstall: 'You can install this map on your phone: in Chrome use ☰ Menu → Install app, on iPhone use Share → Add to Home Screen.'
       },
       sv: {
@@ -356,7 +364,7 @@
         aboutMap: 'Karta © OpenStreetMap-bidragsgivare, via OpenFreeMap.',
         filterLines: 'Hitta en linje…', linesHint: 'Bocka i de linjer du vill se. Ingen ibockad = alla linjer.', clearSelection: 'Rensa val',
         linesShort: 'Linje {0}', nLines: '{0} linjer', noLinesFound: 'Inga linjer hittades', installApp: 'Installera appen',
-        aboutColours: 'Ringen runt en buss visar förseningen: grön = i tid (mindre än 2 min sen), orange = 2–5 min sen, röd = mer än 5 min sen, blå = före tiden, vit = ingen förseningsdata. Streckad ring betyder att positionen är gammal.',
+        aboutColours: 'I bussens panel är förseningen färgad: grön = i tid (mindre än 2 min sen), orange = 2–5 min sen, röd = mer än 5 min sen, blå = före tiden. En streckad ring runt en buss betyder att positionen är gammal.',
         aboutInstall: 'Du kan lägga kartan som app på mobilen: i Chrome via ☰ Meny → Installera appen, på iPhone via Dela → Lägg till på hemskärmen.'
       }
     };
@@ -573,10 +581,10 @@
           const time = Number.isFinite(stop.expectedTime) ? new Date(stop.expectedTime).toLocaleTimeString(LANG === 'sv' ? 'sv-SE' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }) : '—';
           const delay = formatUpcomingStopDelay(stop.delaySec, stop.cancelled);
           const meta = delay;
-          return `<li class="${stop.cancelled ? 'cancelled' : ''}"><span class="bus-details-stop-name">${escapeHTML(stop.name)}</span><span class="bus-details-stop-meta">${time}${meta ? `<small>${escapeHTML(meta)}</small>` : ''}</span></li>`;
+          return `<li class="${stop.cancelled ? 'cancelled' : ''}"><span class="bus-details-stop-name">${escapeHTML(stop.name)}</span><span class="bus-details-stop-meta">${time}${meta ? `<small class="${delayClass(stop.delaySec, stop.cancelled)}">${escapeHTML(meta)}</small>` : ''}</span></li>`;
         }).join('')}</ol></section>` : ''}
         <div class="bus-details-row"><b>${t('speed')}</b><span>${info.speed == null ? '—' : `${Math.round(info.speed)} km/h`}</span></div>
-        <div class="bus-details-row"><b>${t('status')}</b><span>${escapeHTML(formatDelay(info.delaySec, info.notInTraffic))}</span></div>
+        <div class="bus-details-row"><b>${t('status')}</b><span class="${info.notInTraffic ? '' : delayClass(info.delaySec)}">${escapeHTML(formatDelay(info.delaySec, info.notInTraffic))}</span></div>
         <button class="bus-details-follow" type="button" aria-pressed="${followSelectedBus}">${t(followSelectedBus ? 'stopFollowing' : 'followBus')}</button>`;
       detailsEl.classList.add('visible');
       requestAnimationFrame(positionBusDetails);
@@ -1117,14 +1125,14 @@
       return '#757575';
     }
 
-    // Ring colour around a bus: green on time, orange 2-5 min late, red over 5 min late, blue early, white = unknown
-    function delayRingColor(info) {
-      if (!info || info.notInTraffic || typeof info.delaySec !== 'number' || Number.isNaN(info.delaySec)) return '';
-      const d = info.delaySec;
-      if (d >= 300) return '#ef4444';
-      if (d >= 120) return '#f59e0b';
-      if (d <= -60) return '#3b82f6';
-      return '#22c55e';
+    // Colour of delay text in the bus panel: green on time, orange 2-5 min late, red over 5 min late, blue early
+    function delayClass(delaySec, cancelled) {
+      if (cancelled) return 'delay-verylate';
+      if (typeof delaySec !== 'number' || Number.isNaN(delaySec)) return '';
+      if (delaySec >= 300) return 'delay-verylate';
+      if (delaySec >= 120) return 'delay-late';
+      if (delaySec <= -60) return 'delay-early';
+      return 'delay-ok';
     }
 
     function formatDelay(delaySec, notInTraffic) {
@@ -1335,7 +1343,6 @@
             });
           }
           markers[id].getElement().classList.toggle('stale', getPositionReport(markerData[id].recordedAt).stale);
-          markers[id].getElement().style.borderColor = delayRingColor(markerData[id]);
           if (selectedBusId === id) renderBusDetails(id);
         });
 
