@@ -1129,8 +1129,10 @@
     function delayClass(delaySec, cancelled) {
       if (cancelled) return 'delay-verylate';
       if (typeof delaySec !== 'number' || Number.isNaN(delaySec)) return '';
-      if (delaySec >= 300) return 'delay-verylate';
-      if (delaySec >= 120) return 'delay-late';
+      // Follow the minutes that are shown (rounded): "2 min late" is orange, "5 min late" is red
+      const shownMinutes = Math.round(Math.abs(delaySec) / 60);
+      if (delaySec > 0 && shownMinutes >= 5) return 'delay-verylate';
+      if (delaySec > 0 && shownMinutes >= 2) return 'delay-late';
       if (delaySec <= -60) return 'delay-early';
       return 'delay-ok';
     }
