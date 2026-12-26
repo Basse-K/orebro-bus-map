@@ -1230,7 +1230,7 @@
             if (quay) perCall[quay] = { delaySec: d, cancelled, estimated };
             const name = quayNames[quay];
             if (name) {
-              upcomingStops.push({ name, expectedTime: Number.isFinite(expected) ? expected : null, delaySec: d, cancelled, estimated });
+              upcomingStops.push({ name, quay, aimedTime: Number.isFinite(aimedTime) ? aimedTime : null, expectedTime: Number.isFinite(expected) ? expected : null, delaySec: d, cancelled, estimated });
             }
           });
           callDelays[code] = perCall;
@@ -1239,7 +1239,7 @@
           if (stopName) nextStopByJourney[code] = stopName;
           const expectedTime = Date.parse(netexText(call, 'ExpectedArrivalTime') || netexText(call, 'ExpectedDepartureTime'));
           if (Number.isFinite(expectedTime)) nextStopTimeByJourney[code] = expectedTime;
-          if (upcomingStops.length) upcomingStopsByJourney[code] = upcomingStops.slice(0, 5);
+          if (upcomingStops.length) upcomingStopsByJourney[code] = upcomingStops.slice(0, 8);
         });
         Object.keys(delaysByJourney).forEach(k => { if (!seen.has(k)) delete delaysByJourney[k]; });
         Object.keys(nextStopByJourney).forEach(k => { if (!seen.has(k)) delete nextStopByJourney[k]; });
@@ -1289,6 +1289,44 @@
       }).filter(Boolean);
     }
 
+    // The live feed only lists some upcoming stops. The rest of the trip comes from the timetable,
+    // shifted by the delay of the last stop the feed does know (these times are shown with a "~").
+    const timetableCache = new Map();
+    function timetableStops(tripId) {
+      if (timetableCache.has(tripId)) return timetableCache.get(tripId);
+      const journeyIdx = journeyList.findIndex(j => j.id === tripId);
+      let seq = null;
+      if (journeyIdx >= 0) {
+        seq = [];
+        for (const quay in departuresByQuay) {
+          for (const [ji, dep] of departuresByQuay[quay]) if (ji === journeyIdx) seq.push({ quay, name: quayNames[quay] || '', dep });
+        }
+        seq.sort((a, b) => a.dep - b.dep);
+      }
+      timetableCache.set(tripId, seq);
+      return seq;
+    }
+
+    function extendWithTimetable(tripId, stops, busDelaySec, wanted) {
+      if (!stops.length || stops.length >= wanted || !staticLoaded) return stops;
+      const last = stops[stops.length - 1];
+      const seq = timetableStops(tripId);
+      if (!seq || last.cancelled) return stops;
+      let at = -1;
+      for (let i = seq.length - 1; i >= 0; i--) if (seq[i].quay === last.quay) { at = i; break; }
+      if (at < 0) return stops;
+      const delay = typeof last.delaySec === 'number' ? last.delaySec : busDelaySec;
+      const aimed = Number.isFinite(last.aimedTime) ? last.aimedTime : (Number.isFinite(last.expectedTime) && typeof last.delaySec === 'number' ? last.expectedTime - last.delaySec * 1000 : null);
+      if (typeof delay !== 'number' || !Number.isFinite(aimed)) return stops;
+      const extra = [];
+      for (let i = at + 1; i < seq.length && stops.length + extra.length < wanted; i++) {
+        if (seq[i].dep <= seq[at].dep || !seq[i].name) continue; // same minute as the last known stop: order unclear
+        const plannedMs = aimed + (seq[i].dep - seq[at].dep) * 1000;
+        extra.push({ name: seq[i].name, quay: seq[i].quay, aimedTime: plannedMs, expectedTime: plannedMs + delay * 1000, delaySec: delay, cancelled: false, estimated: true });
+      }
+      return extra.length ? stops.concat(extra) : stops;
+    }
+
     async function updateBuses() {
       if (isUpdating) return;
       isUpdating = true;
@@ -1325,10 +1363,10 @@
           const delaySec = delaysByJourney[tripId]?.delaySec ?? null; // from SIRI EstimatedTimetable
 
           // Between feed updates, skip stops whose expected time passed more than 45 s ago
-          const allUpcoming = upcomingStopsByJourney[tripId] || [];
+          const allUpcoming = extendWithTimetable(tripId, upcomingStopsByJourney[tripId] || [], delaySec, 14);
           let passedStops = 0;
           while (passedStops < allUpcoming.length - 1 && allUpcoming[passedStops].expectedTime && allUpcoming[passedStops].expectedTime < Date.now() - 45000) passedStops++;
-          const upcomingStops = allUpcoming.slice(passedStops);
+          const upcomingStops = allUpcoming.slice(passedStops, passedStops + 6);
           const stopName = passedStops ? upcomingStops[0].name : (nextStopByJourney[tripId] || '');
           const nextStopTime = passedStops ? upcomingStops[0].expectedTime : (nextStopTimeByJourney[tripId] || null);
           const speed = entity.vehicle.position.speed;
