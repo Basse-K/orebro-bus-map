@@ -90,6 +90,16 @@
     .bus-details-stops li.cancelled { opacity: 0.6; text-decoration: line-through; }
     .bus-details-close { float: right; border: 0; background: transparent; font-size: 20px; cursor: pointer; }
     .bus-details-follow { width: 100%; margin-top: 8px; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; color: #222; font: inherit; font-weight: 600; cursor: pointer; }
+    .bus-details-alltrip { width: 100%; margin-top: 6px; padding: 6px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+    .bus-details-trip { margin: 6px 0 2px; padding: 0; max-height: 220px; overflow-y: auto; list-style: none; border-top: 1px solid #e5e7eb; }
+    .bus-details-trip li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
+    .bus-details-trip li.passed { opacity: 0.5; }
+    .bus-details-trip li.next { font-weight: 700; }
+    .bus-details-trip .trip-time { text-align: right; white-space: nowrap; }
+    .bus-details-trip small { display: block; font-size: 11px; }
+    body.dark-ui .bus-details-alltrip { border-color: #4b5563; }
+    body.dark-ui .bus-details-trip { border-color: #374151; }
+    body.dark-ui .bus-details-trip li { border-color: #374151; }
     .bus-details-follow:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
     body.dark-ui .status-box,
     body.dark-ui .map-controls input,
@@ -305,6 +315,7 @@
         showInactive: 'Show inactive', showStops: 'Show stops', nearMe: 'Near me', savedStops: 'Saved stops', saveStop: 'Save stop', removeSavedStop: 'Remove', noSavedStops: 'No saved stops yet', darkMap: 'Dark map', lightMap: 'Light map',
         destination: 'Destination', authority: 'Traffic authority', company: 'Bus company & fleet #', vehicleId: 'Vehicle ID',
         nextStop: 'Next stop', estimatedTime: 'Estimated time', speed: 'Speed', status: 'Status', scheduleStatus: 'Schedule status',
+        allStops: 'All stops on this trip', hideStops: 'Hide all stops',
         followBus: 'Follow bus', stopFollowing: 'Stop following', heading: 'Heading {0}°',
         positionReport: 'Position report', justNow: 'Just now', secondsAgo: '{0}s ago', minutesAgo: '{0} min ago', stale: 'Stale', unknown: 'Unknown',
         etaInMinutes: 'in {0} min', etaDue: 'due now', etaMinutesAgo: '{0} min ago',
@@ -339,6 +350,7 @@
         showInactive: 'Visa ej i trafik', showStops: 'Visa hållplatser', nearMe: 'Nära mig', savedStops: 'Sparade hållplatser', saveStop: 'Spara hållplats', removeSavedStop: 'Ta bort', noSavedStops: 'Inga sparade hållplatser ännu', darkMap: 'Mörk karta', lightMap: 'Ljus karta',
         destination: 'Destination', authority: 'Trafikhuvudman', company: 'Bussbolag & fordonsnr', vehicleId: 'Fordons-ID',
         nextStop: 'Nästa hållplats', estimatedTime: 'Beräknad tid', speed: 'Hastighet', status: 'Status', scheduleStatus: 'Tidtabellsstatus',
+        allStops: 'Alla hållplatser på turen', hideStops: 'Dölj alla hållplatser',
         followBus: 'Följ bussen', stopFollowing: 'Sluta följa', heading: 'Riktning {0}°',
         positionReport: 'Positionsrapport', justNow: 'Just nu', secondsAgo: 'för {0} s sedan', minutesAgo: 'för {0} min sedan', stale: 'Inaktuell', unknown: 'Okänt',
         etaInMinutes: 'om {0} min', etaDue: 'nu', etaMinutesAgo: 'för {0} min sedan',
@@ -491,6 +503,8 @@
     let staticLoaded = false;
     let netexLoaded = false;
     let selectedBusId = null;
+    let tripListOpen = false;
+    let tripListScrollToNext = false;
     let followSelectedBus = false;
     let lastUpdatedAt = null;
     let routeOptionsKey = '';
@@ -501,25 +515,44 @@
       return String(value ?? '').replace(/[&<>'"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[ch]));
     }
 
+    // Buses glide continuously towards their newest position. One shared animation loop moves all of them.
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const movingMarkers = new Map(); // marker -> { from, to, start, duration }
+    let moveFrame = null;
+
+    function afterSelectedMoved() {
+      positionBusDetails();
+      if (followSelectedBus && selectedBusId && markers[selectedBusId]) map.setCenter(markers[selectedBusId].getLngLat());
+    }
+
+    function moveStep(now) {
+      let selectedMoved = false;
+      movingMarkers.forEach((m, marker) => {
+        const progress = Math.min((now - m.start) / m.duration, 1);
+        marker.setLngLat([m.from[0] + (m.to[0] - m.from[0]) * progress, m.from[1] + (m.to[1] - m.from[1]) * progress]);
+        if (selectedBusId && markers[selectedBusId] === marker) selectedMoved = true;
+        if (progress >= 1) movingMarkers.delete(marker);
+      });
+      if (selectedMoved) afterSelectedMoved();
+      moveFrame = movingMarkers.size ? requestAnimationFrame(moveStep) : null;
+    }
+
     function animateMarkerTo(marker, target) {
       const start = marker.getLngLat();
-      const startTime = performance.now();
-      const duration = Math.min(Math.max(pollIntervalMs - 500, 800), 4000); // glide until the next update
-      if (marker._animationFrame) cancelAnimationFrame(marker._animationFrame);
-      const step = now => {
-        const progress = Math.min((now - startTime) / duration, 1);
-        const eased = progress * (2 - progress);
-        marker.setLngLat([
-          start.lng + (target[0] - start.lng) * eased,
-          start.lat + (target[1] - start.lat) * eased
-        ]);
-        positionBusDetails();
-        if (followSelectedBus && selectedBusId && markers[selectedBusId] === marker) {
-          map.setCenter(marker.getLngLat());
-        }
-        if (progress < 1) marker._animationFrame = requestAnimationFrame(step);
-      };
-      marker._animationFrame = requestAnimationFrame(step);
+      const now = performance.now();
+      const metersMoved = Math.hypot((target[0] - start.lng) * 111320 * Math.cos(target[1] * Math.PI / 180), (target[1] - start.lat) * 110540);
+      // Expect the next report after about as long as the last one took, so the bus keeps rolling instead of stopping and waiting
+      const sinceLast = marker._lastReportAt ? now - marker._lastReportAt : pollIntervalMs;
+      if (metersMoved >= 1) marker._lastReportAt = now;
+      if (metersMoved < 1) return;
+      if (reducedMotion || document.hidden || metersMoved > 2000) {
+        movingMarkers.delete(marker);
+        marker.setLngLat(target);
+        if (selectedBusId && markers[selectedBusId] === marker) afterSelectedMoved();
+        return;
+      }
+      movingMarkers.set(marker, { from: [start.lng, start.lat], to: target, start: now, duration: Math.min(Math.max(sinceLast, 1000), 12000) });
+      if (!moveFrame) moveFrame = requestAnimationFrame(moveStep);
     }
 
     function renderBusBadge(el, label, color, bearing) {
@@ -562,12 +595,44 @@
       return delaySec > 0 ? t('lateMinutes', minutes) : t('earlyMinutes', minutes);
     }
 
+    // Every stop of the trip: stops already passed (planned time), the next stop, and the rest (live or estimated)
+    function fullTripStops(info) {
+      if (!info.tripId || !staticLoaded) return null;
+      const known = Array.isArray(info.upcomingStops) ? info.upcomingStops : [];
+      const anchor = known.find(x => x.quay && Number.isFinite(x.aimedTime));
+      const seq = timetableStops(info.tripId);
+      if (!anchor || !seq) return null;
+      const anchorIdx = seq.findIndex(x => x.quay === anchor.quay);
+      if (anchorIdx < 0) return null;
+      const byQuay = new Map(known.filter(x => x.quay).map(x => [x.quay, x]));
+      const lastKnown = known[known.length - 1];
+      const fallbackDelay = typeof lastKnown.delaySec === 'number' ? lastKnown.delaySec : info.delaySec;
+      return seq.map((st, i) => {
+        const planned = anchor.aimedTime + (st.dep - seq[anchorIdx].dep) * 1000;
+        if (i < anchorIdx) return { name: st.name, time: planned, passed: true };
+        const k = byQuay.get(st.quay);
+        if (k && Number.isFinite(k.expectedTime) && (!Number.isFinite(k.aimedTime) || Math.abs(k.aimedTime - planned) < 10 * 60000)) {
+          return { name: st.name, time: k.expectedTime, delaySec: k.delaySec, cancelled: k.cancelled, estimated: k.estimated, next: i === anchorIdx };
+        }
+        return typeof fallbackDelay === 'number'
+          ? { name: st.name, time: planned + fallbackDelay * 1000, delaySec: fallbackDelay, estimated: true, next: i === anchorIdx }
+          : { name: st.name, time: planned, next: i === anchorIdx };
+      }).filter(x => x.name);
+    }
+
+    function clockTime(ms) {
+      return Number.isFinite(ms) ? new Date(ms).toLocaleTimeString(LANG === 'sv' ? 'sv-SE' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }) : '—';
+    }
+
     function renderBusDetails(id) {
       const info = markerData[id];
       if (!info) return;
       selectedBusId = id;
       const positionReport = getPositionReport(info.recordedAt);
       const upcomingStops = Array.isArray(info.upcomingStops) ? info.upcomingStops : [];
+      const previousTripList = detailsContentEl.querySelector('.bus-details-trip');
+      const previousTripScroll = previousTripList ? previousTripList.scrollTop : 0;
+      const tripStops = fullTripStops(info);
       detailsContentEl.innerHTML = `
         <h3>${escapeHTML(getRouteHeading(info.lineName, info.notInTraffic))}</h3>
         ${info.destination ? `<div class="bus-details-row"><b>${t('destination')}</b><span>${escapeHTML(info.destination)}</span></div>` : ''}
@@ -577,7 +642,7 @@
         <div class="bus-details-row${positionReport.stale ? ' stale' : ''}"><b>${t('positionReport')}</b><span>${positionReport.text}${positionReport.stale ? ` · ${t('stale')}` : ''}</span></div>
         <div class="bus-details-row"><b>${t('nextStop')}</b><span>${escapeHTML(info.stopName || '—')}</span></div>
         ${info.nextStopTime ? `<div class="bus-details-row"><b>${t('estimatedTime')}</b><span>${escapeHTML(new Date(info.nextStopTime).toLocaleTimeString(LANG === 'sv' ? 'sv-SE' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }))} · ${escapeHTML(formatEstimatedArrival(info.nextStopTime))}</span></div>` : ''}
-        ${upcomingStops.length > 1 ? `<section class="bus-details-stops"><h4>${t('upcomingStops')}</h4><ol>${upcomingStops.slice(1).map(stop => {
+        ${upcomingStops.length > 1 && !(tripStops && tripListOpen) ? `<section class="bus-details-stops"><h4>${t('upcomingStops')}</h4><ol>${upcomingStops.slice(1).map(stop => {
           const time = Number.isFinite(stop.expectedTime) ? new Date(stop.expectedTime).toLocaleTimeString(LANG === 'sv' ? 'sv-SE' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }) : '—';
           const delay = formatUpcomingStopDelay(stop.delaySec, stop.cancelled);
           const meta = delay && stop.estimated ? `~${delay}` : delay;
@@ -585,8 +650,23 @@
         }).join('')}</ol></section>` : ''}
         <div class="bus-details-row"><b>${t('speed')}</b><span>${info.speed == null ? '—' : `${Math.round(info.speed)} km/h`}</span></div>
         <div class="bus-details-row"><b>${t('status')}</b><span class="${info.notInTraffic ? '' : delayClass(info.delaySec)}">${escapeHTML(formatDelay(info.delaySec, info.notInTraffic))}</span></div>
+        ${tripStops ? `<button class="bus-details-alltrip" type="button" aria-expanded="${tripListOpen}">${t(tripListOpen ? 'hideStops' : 'allStops')}</button>` : ''}
+        ${tripStops && tripListOpen ? `<ol class="bus-details-trip">${tripStops.map(stop => {
+          const delay = stop.passed ? '' : formatUpcomingStopDelay(stop.delaySec, stop.cancelled);
+          return `<li class="${stop.passed ? 'passed' : ''}${stop.next ? ' next' : ''}"><span>${escapeHTML(stop.name)}</span><span class="trip-time">${stop.estimated ? '~' : ''}${clockTime(stop.time)}${delay ? `<small class="${delayClass(stop.delaySec, stop.cancelled)}">${stop.estimated ? '~' : ''}${escapeHTML(delay)}</small>` : ''}</span></li>`;
+        }).join('')}</ol>` : ''}
         <button class="bus-details-follow" type="button" aria-pressed="${followSelectedBus}">${t(followSelectedBus ? 'stopFollowing' : 'followBus')}</button>`;
       detailsEl.classList.add('visible');
+      const tripListEl = detailsContentEl.querySelector('.bus-details-trip');
+      if (tripListEl) {
+        if (tripListScrollToNext) {
+          const nextEl = tripListEl.querySelector('li.next');
+          tripListEl.scrollTop = nextEl ? Math.max(0, nextEl.offsetTop - tripListEl.offsetTop - 4) : 0;
+          tripListScrollToNext = false;
+        } else {
+          tripListEl.scrollTop = previousTripScroll;
+        }
+      }
       requestAnimationFrame(positionBusDetails);
     }
 
@@ -616,9 +696,16 @@
     map.on('resize', positionBusDetails);
     window.addEventListener('resize', positionBusDetails);
 
-    detailsCloseEl.addEventListener('click', () => { selectedBusId = null; followSelectedBus = false; detailsEl.classList.remove('visible'); });
+    detailsCloseEl.addEventListener('click', () => { selectedBusId = null; followSelectedBus = false; tripListOpen = false; detailsEl.classList.remove('visible'); });
     detailsContentEl.addEventListener('click', event => {
-      if (!event.target.closest('.bus-details-follow') || !selectedBusId) return;
+      if (!selectedBusId) return;
+      if (event.target.closest('.bus-details-alltrip')) {
+        tripListOpen = !tripListOpen;
+        tripListScrollToNext = tripListOpen;
+        renderBusDetails(selectedBusId);
+        return;
+      }
+      if (!event.target.closest('.bus-details-follow')) return;
       followSelectedBus = !followSelectedBus;
       if (followSelectedBus && markers[selectedBusId]) {
         map.jumpTo({ center: markers[selectedBusId].getLngLat(), zoom: Math.max(map.getZoom(), 15) });
@@ -1371,7 +1458,7 @@
           const nextStopTime = passedStops ? upcomingStops[0].expectedTime : (nextStopTimeByJourney[tripId] || null);
           const speed = entity.vehicle.position.speed;
 
-          markerData[id] = { lineName, operatorName, fleetNumber, destination, notInTraffic, vehicleId: id, stopName, nextStopTime, upcomingStops, speed, bearing: entity.vehicle.position.bearing, recordedAt: entity.vehicle.position.recordedAt, delaySec, routeHeading, busCompany, lang: LANG };
+          markerData[id] = { tripId, lineName, operatorName, fleetNumber, destination, notInTraffic, vehicleId: id, stopName, nextStopTime, upcomingStops, speed, bearing: entity.vehicle.position.bearing, recordedAt: entity.vehicle.position.recordedAt, delaySec, routeHeading, busCompany, lang: LANG };
 
           activeIds.add(id);
 
@@ -1389,7 +1476,7 @@
               .addTo(map);
             el.addEventListener('click', () => {
               const clickedRoute = markerData[id]?.lineName || lineName;
-              if (selectedBusId !== id) followSelectedBus = false;
+              if (selectedBusId !== id) { followSelectedBus = false; tripListOpen = false; }
               highlightRoute(clickedRoute);
               renderBusDetails(id);
             });
@@ -1406,6 +1493,7 @@
             if (selectedBusId === id) {
               selectedBusId = null;
               followSelectedBus = false;
+              tripListOpen = false;
               detailsEl.classList.remove('visible');
             }
           }

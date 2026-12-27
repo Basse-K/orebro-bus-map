@@ -119,6 +119,9 @@ app.get("/api/static-data", (req, res) => {
 });
 
 // SIRI EstimatedTimetable = delays / expected times. Cached longer to save quota.
+// Tiny address for an uptime pinger (keeps a free host awake). Does not touch the Trafiklab quota.
+app.get("/health", (req, res) => res.type("text/plain").send("ok"));
+
 app.get("/api/config", (req, res) => res.json({ pollMs: SIRI_SECONDS * 1000, etPollMs: ET_SECONDS * 1000 }));
 
 app.get("/api/siri-estimated", (req, res) => {
