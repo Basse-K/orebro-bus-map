@@ -1183,6 +1183,10 @@
         return true;
       }
       // 90310185... is used by railway vehicles; bus fleets use 90310180...
+      // Out-of-service vehicles with no route and an id outside the 90310180... bus range are not buses
+      if (!routeInfo && /^9031018[1-9]/.test(idStr)) {
+        return true;
+      }
       if (idStr.startsWith('90310185')) {
         return true;
       }
