@@ -62,6 +62,8 @@
       vertical-align: middle;
       filter: drop-shadow(0 1px 1px rgba(0,0,0,0.7));
     }
+    .bus-badge.two-rows { border-radius: 12px; padding: 1px 7px 2px; }
+    .bus-sub { display: block; font-size: 9px; font-weight: 600; letter-spacing: .02em; opacity: .95; line-height: 1.1; margin-top: 1px; }
     .bus-badge.stale { border-style: dashed; opacity: 0.75; }
     .popup-title { font-size: 15px; font-weight: 700; color: #222; margin-bottom: 4px; }
     .popup-row { font-size: 13px; margin: 2px 0; color: #333; }
@@ -558,7 +560,13 @@
       if (!moveFrame) moveFrame = requestAnimationFrame(moveStep);
     }
 
-    function renderBusBadge(el, label, color, bearing) {
+    function busSubText(info) {
+      if (!info) return '';
+      const short = String(info.busCompany || '').replace(/[^\p{L}]/gu, '').slice(0, 3).toUpperCase();
+      return [short, info.fleetNumber].filter(Boolean).join(' ');
+    }
+
+    function renderBusBadge(el, label, color, bearing, sub = '') {
       let directionEl = el.querySelector('.bus-direction');
       let labelEl = el.querySelector('.bus-label');
       if (!directionEl) {
@@ -572,8 +580,14 @@
       directionEl.hidden = !Number.isFinite(bearing);
       if (Number.isFinite(bearing)) directionEl.style.transform = `rotate(${bearing}deg)`;
       labelEl.textContent = label;
+      let subEl = el.querySelector('.bus-sub');
+      if (sub) {
+        if (!subEl) { subEl = document.createElement('span'); subEl.className = 'bus-sub'; el.appendChild(subEl); }
+        subEl.textContent = sub;
+      } else if (subEl) subEl.remove();
+      el.classList.toggle('two-rows', Boolean(sub));
       el.style.backgroundColor = color;
-      el.title = Number.isFinite(bearing) ? `${label} · ${t('heading', Math.round(bearing))}` : label;
+      el.title = (Number.isFinite(bearing) ? `${label} · ${t('heading', Math.round(bearing))}` : label) + (sub ? ` · ${sub}` : '');
     }
 
     function getPositionReport(recordedAt) {
@@ -1482,11 +1496,11 @@
           if (markers[id]) {
             const el = markers[id].getElement();
             animateMarkerTo(markers[id], [lng, lat]);
-            renderBusBadge(el, badgeText, color, entity.vehicle.position.bearing);
+            renderBusBadge(el, badgeText, color, entity.vehicle.position.bearing, busSubText(markerData[id]));
           } else {
             const el = document.createElement('div');
             el.className = 'bus-badge';
-            renderBusBadge(el, badgeText, color, entity.vehicle.position.bearing);
+            renderBusBadge(el, badgeText, color, entity.vehicle.position.bearing, busSubText(markerData[id]));
 
             markers[id] = new maplibregl.Marker({ element: el })
               .setLngLat([lng, lat])
@@ -1701,7 +1715,7 @@
       updateRouteFilter();
       Object.keys(markers).forEach(id => {
         const info = markerData[id];
-        if (info) renderBusBadge(markers[id].getElement(), badgeLabel(info.lineName, info.notInTraffic), getBusColor(info.lineName, info.notInTraffic), info.bearing);
+        if (info) renderBusBadge(markers[id].getElement(), badgeLabel(info.lineName, info.notInTraffic), getBusColor(info.lineName, info.notInTraffic), info.bearing, busSubText(info));
       });
       if (selectedBusId) renderBusDetails(selectedBusId);
       refreshOpenStop();
