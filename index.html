@@ -150,6 +150,7 @@
     .nearby .saved-stop-remove { width: 36px; height: 36px; flex: 0 0 36px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 20px; cursor: pointer; }
     .nearby .saved-stop-remove:hover { background: #e8eef6; }
     .favorite-stop-toggle { width: 100%; margin-top: 8px; padding: 7px 9px; border: 1px solid #d1d5db; border-radius: 5px; background: #fff; color: #222; font: inherit; cursor: pointer; }
+    .stop-departures.all { max-height: 260px; overflow-y: auto; }
     .favorite-stop-toggle:hover { background: #f3f4f6; }
     .nearby small { color: #777; white-space: nowrap; }
     .user-dot { width: 16px; height: 16px; border-radius: 50%; background: #2563eb; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(37,99,235,0.35), 0 1px 4px rgba(0,0,0,0.4); }
@@ -327,6 +328,7 @@
         showingBuses: 'Showing {0} of {1} buses', errFeed: 'Connection problem. Showing the last known positions and retrying…',
         errNetex: 'Could not load route and stop data. Retrying…',
         noDepartures: 'No departures in the next 4 hours', cancelled: 'Cancelled',
+        allDepartures: 'Show all departures today', fewerDepartures: 'Show fewer departures',
         nearbyTitle: 'Nearest stops', locating: 'Finding your location…', locDenied: 'Could not get your location. Allow location access for this site in the browser.',
         locUnavailable: 'Your device could not work out its location. On Windows, check that Location services are turned on in Settings > Privacy & security > Location.', locTimeout: 'Finding your location took too long. Try again.',
         locUnsupported: 'Your browser cannot share its location.', stopsLoading: 'Stops are still loading, try again in a moment.',
@@ -362,6 +364,7 @@
         showingBuses: 'Visar {0} av {1} bussar', errFeed: 'Anslutningsproblem. Visar senast kända positioner och försöker igen…',
         errNetex: 'Kunde inte läsa in linje- och hållplatsdata. Försöker igen…',
         noDepartures: 'Inga avgångar de närmaste 4 timmarna', cancelled: 'Inställd',
+        allDepartures: 'Visa alla avgångar idag', fewerDepartures: 'Visa färre avgångar',
         nearbyTitle: 'Närmaste hållplatser', locating: 'Hittar din plats…', locDenied: 'Kunde inte hämta din plats. Tillåt platsåtkomst för den här sidan i webbläsaren.',
         locUnavailable: 'Enheten kunde inte avgöra var du är. På Windows: kontrollera att platstjänster är påslagna under Inställningar > Sekretess och säkerhet > Plats.', locTimeout: 'Det tog för lång tid att hitta din plats. Försök igen.',
         locUnsupported: 'Din webbläsare kan inte dela sin plats.', stopsLoading: 'Hållplatserna laddas fortfarande, försök igen om en stund.',
@@ -885,14 +888,15 @@
     }
 
     // Planned departures from the timetable, shifted by the live delay when SIRI has one
-    function getUpcomingDepartures(quays, now = stockholmNow()) {
+    function getUpcomingDepartures(quays, now = stockholmNow(), all = false) {
       const result = [];
+      const limit = all ? Math.max(86400, now.sec + DEPARTURE_WINDOW_SEC) : now.sec + DEPARTURE_WINDOW_SEC;
       quays.forEach(quay => {
         (departuresByQuay[quay] || []).forEach(([journeyIdx, dep]) => {
           const d = journeyList[journeyIdx];
           [[now.today, 0], [now.yesterday, 86400]].forEach(([day, shift]) => {
             const planned = dep - shift; // seconds since today's midnight
-            if (planned < now.sec - 120 - 4 * 3600 || planned > now.sec + DEPARTURE_WINDOW_SEC) return;
+            if (planned < now.sec - 120 - 4 * 3600 || planned > limit) return;
             if (!d.dayTypes.some(id => dayTypeRunsOn(id, day))) return;
             const live = callDelays[d.id]?.[quay];
             const delaySec = live && typeof live.delaySec === 'number' ? live.delaySec : null;
@@ -902,7 +906,8 @@
           });
         });
       });
-      return result.sort((a, b) => a.expected - b.expected).slice(0, MAX_DEPARTURES);
+      result.sort((a, b) => a.expected - b.expected);
+      return all ? result : result.slice(0, MAX_DEPARTURES);
     }
 
     function formatClock(sec) {
@@ -936,8 +941,11 @@
       renderNearby();
     }
 
-    function buildStopPopupHTML(name, quays, coordinates) {
-      const deps = getUpcomingDepartures(quays);
+    function buildStopPopupHTML(name, quays, coordinates, showAll = false) {
+      const allDeps = getUpcomingDepartures(quays, stockholmNow(), true);
+      const shortDeps = getUpcomingDepartures(quays);
+      const canExpand = allDeps.length > shortDeps.length;
+      const deps = showAll && canExpand ? allDeps : shortDeps;
       const isSaved = favoriteStops.some(stop => stop.key === getFavoriteStopKey(name, quays, coordinates));
       const rows = deps.map(d => {
         const late = d.delaySec !== null && Math.abs(d.delaySec) >= 60;
@@ -949,13 +957,20 @@
           <td style="padding:2px 0">${escapeHTML(d.dest || '')}${status}</td></tr>`;
       }).join('');
       return `<div class="popup-title">${escapeHTML(name)}</div>` + (deps.length
-        ? `<table style="border-collapse:collapse;font-size:13px">${rows}</table>`
+        ? `<div class="stop-departures${showAll && canExpand ? ' all' : ''}"><table style="border-collapse:collapse;font-size:13px">${rows}</table></div>`
         : `<div class="popup-row">${t('noDepartures')}</div>`) +
-        `<button class="favorite-stop-toggle" type="button" aria-pressed="${isSaved}">${t(isSaved ? 'removeSavedStop' : 'saveStop')}</button>`;
+        (canExpand ? `<button class="all-departures-toggle favorite-stop-toggle" type="button" aria-expanded="${showAll}">${t(showAll ? 'fewerDepartures' : 'allDepartures')}</button>` : '') +
+        `<button class="favorite-stop-toggle save-stop-toggle" type="button" aria-pressed="${isSaved}">${t(isSaved ? 'removeSavedStop' : 'saveStop')}</button>`;
     }
 
     function refreshOpenStop() {
-      if (openStop && openStop.popup.isOpen()) openStop.popup.setHTML(buildStopPopupHTML(openStop.name, openStop.quays, openStop.coordinates));
+      if (openStop && openStop.popup.isOpen()) {
+        const box = openStop.popup.getElement()?.querySelector('.stop-departures');
+        const keep = box ? box.scrollTop : 0;
+        openStop.popup.setHTML(buildStopPopupHTML(openStop.name, openStop.quays, openStop.coordinates, openStop.showAll));
+        const nb = openStop.popup.getElement()?.querySelector('.stop-departures');
+        if (nb) nb.scrollTop = keep;
+      }
     }
 
     function openStopPopup(f) {
@@ -967,12 +982,14 @@
         .setLngLat(coordinates)
         .setHTML(buildStopPopupHTML(name, quays, coordinates))
         .addTo(map);
-      openStop = { popup, name, quays, coordinates };
+      openStop = { popup, name, quays, coordinates, showAll: false };
       popup.on('close', () => { if (openStop && openStop.popup === popup) openStop = null; });
     }
 
     document.addEventListener('click', event => {
-      if (event.target.closest('.favorite-stop-toggle') && openStop) toggleFavoriteStop(openStop);
+      if (!openStop) return;
+      if (event.target.closest('.all-departures-toggle')) { openStop.showAll = !openStop.showAll; refreshOpenStop(); }
+      else if (event.target.closest('.save-stop-toggle')) toggleFavoriteStop(openStop);
     });
 
     function focusStop(f) {
